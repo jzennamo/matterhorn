@@ -1,3 +1,4 @@
+// © 2026 Joseph Zennamo. All rights reserved. See LICENSE.
 import * as THREE from './three.module.min.js';
 import * as SH from './shaders.js';
 import * as SH2 from './shaders2.js';

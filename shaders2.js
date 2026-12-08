@@ -1,3 +1,4 @@
+// © 2026 Joseph Zennamo. All rights reserved. See LICENSE.
 // Surface shaders: terrain, trees and lake water. Shared sky/fog code comes from shaders.js.
 import { COMMON, PATCH, GROUND, RELIEF } from './shaders.js';
 

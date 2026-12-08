@@ -1,0 +1,37 @@
+Matterhorn
+Copyright © 2026 Joseph Zennamo. All rights reserved.
+
+The source code, shaders, 3D figures, game design, text and other original
+material in this repository (the "Software") are the property of the copyright
+holder. You may view the Software on GitHub and play the game at its published
+web address for your own personal, non-commercial use.
+
+You may not, without the prior written permission of the copyright holder:
+  - copy, reproduce, modify or create derivative works of the Software;
+  - publish, host, distribute, sublicense or sell the Software or any part of it;
+  - use the Software or any part of it in a commercial product or service.
+
+Forking this repository on GitHub is permitted only to the extent required by
+the GitHub Terms of Service and grants no further rights.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM,
+DAMAGES OR OTHER LIABILITY ARISING FROM THE SOFTWARE OR ITS USE.
+
+-------------------------------------------------------------------------------
+Third-party material (NOT covered by the reservation above; each remains under
+its own terms):
+
+  three.module.min.js   three.js, Copyright © 2010-2024 three.js authors,
+                        MIT License (https://github.com/mrdoob/three.js/blob/dev/LICENSE)
+  height16.png, normal2m.jpg, detail8.png, maps.png
+                        derived from swissALTI3D © swisstopo
+  ortho4k.jpg, orthoHi.jpg
+                        derived from SWISSIMAGE © swisstopo
+                        swisstopo geodata are free open government data
+                        (https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices)
+  trails.json           paths © OpenStreetMap contributors, available under the
+                        Open Database License (https://www.openstreetmap.org/copyright)
+  far16.png             far relief from Mapzen/AWS Terrain Tiles
+                        (https://github.com/tilezen/joerd/blob/master/docs/attribution.md)
+  stars.js (star data)  Yale Bright Star Catalogue, 5th ed., public domain

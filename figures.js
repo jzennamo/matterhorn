@@ -1,3 +1,4 @@
+// © 2026 Joseph Zennamo. All rights reserved. See LICENSE.
 // Figures: the climber, the yeti, the climber's own hands for first person, and the wildlife.
 // Everything is built from simple primitives with jointed limbs; all three face +z.
 import * as T from './three.module.min.js';

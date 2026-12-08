@@ -1,3 +1,4 @@
+// © 2026 Joseph Zennamo. All rights reserved. See LICENSE.
 // GLSL for the Matterhorn prototype. World axes: +x east, +y up, +z south (metres).
 
 export const COMMON = /* glsl */ `

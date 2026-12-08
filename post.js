@@ -1,3 +1,4 @@
+// © 2026 Joseph Zennamo. All rights reserved. See LICENSE.
 // Screen-space finish for the Matterhorn prototype: the scene is drawn into a float buffer with its depth,
 // then ambient occlusion, bloom and light shafts are worked out from that and everything is tone-mapped once.
 import * as THREE from './three.module.min.js';

@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- © 2026 Joseph Zennamo. All rights reserved. See LICENSE. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -48,6 +49,7 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: var(--night)
 #start:focus-visible, #continue:focus-visible, .tbtn:focus-visible, #again:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
 #start:disabled, #continue:disabled { opacity: .45; cursor: progress; }
 #status { color: var(--muted); font-size: 14px; }
+#copyright { color: var(--muted); font-size: 12px; margin-top: 10px; opacity: .8; }
 .mode { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; font-family: var(--display); }
 .mode .mlabel { font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); font-size: 14px; margin-right: 4px; }
 .mbtn { font: 600 16px var(--display); letter-spacing: .05em; text-transform: uppercase; color: var(--ink); background: rgba(11,16,22,.45); border: 1.5px solid rgba(255,255,255,.35); border-radius: 3px; padding: 8px 13px; cursor: pointer; }
@@ -250,6 +252,7 @@ body.gps #keys { display: none; }
     </div>
     <div id="saveInfo" hidden></div>
     <div class="row"><button id="continue" type="button" disabled hidden>Continue</button><button id="start" type="button" disabled>Start climbing</button><button id="helpBtn2" type="button">Controls</button><button id="setBtn" type="button">Settings</button><span id="status">Loading terrain</span></div>
+    <div id="copyright">© 2026 Joseph Zennamo · All rights reserved</div>
   </div>
 </div>
 

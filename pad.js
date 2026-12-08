@@ -1,3 +1,4 @@
+// © 2026 Joseph Zennamo. All rights reserved. See LICENSE.
 // Controllers. Two ways in, one state out:
 //  - anything the browser's Gamepad API sees (Xbox, PlayStation, Switch 1 pads, a virtual pad from a driver);
 //  - Switch 2 controllers (Joy-Con 2, Pro Controller 2), which macOS does not list as gamepads. Chrome can talk to them
