@@ -1,0 +1,769 @@
+// GLSL for the Matterhorn prototype. World axes: +x east, +y up, +z south (metres).
+
+export const COMMON = /* glsl */ `
+uniform vec3 uSun;      // unit vector towards the sun
+uniform vec3 uSunCol;   // linear radiance of direct sunlight
+uniform float uTime;
+uniform vec2 uFog;      // x: density at y=0, y: falloff per metre
+uniform float uStorm;   // 0 clear .. 1 whiteout
+uniform sampler2D uNoise;
+uniform float uCloud;   // cloud cover 0..1
+uniform vec2 uWind;
+uniform float uCloudQ;  // 0: flat deck, 1: volumetric
+uniform sampler2D uOrtho;       // swisstopo aerial photo of the whole map
+uniform float uOrthoOn;
+uniform mat3 uStarM;            // star catalogue (equatorial) frame -> world, turning with the hour
+uniform vec4 uLamp;             // headlamp: xyz where it is, w strength (0 = off)
+uniform vec3 uLampDir;
+uniform vec4 uMoon;             // xyz towards the moon, w: how much moonlight there is, 0..1
+uniform vec3 uMoonCol;          // linear radiance of the moonlight
+uniform vec3 uLight;            // what throws the shadows: the sun by day, the moon at night
+
+// Light of the headlamp on a point p with normal N. Thin things (grass) pass N = vec3(0) and are lit from any side.
+vec3 lampLight(vec3 p, vec3 N) {
+  if (uLamp.w <= 0.0) return vec3(0.0);
+  vec3 L = uLamp.xyz - p;
+  float d2 = dot(L, L), d = sqrt(d2);
+  if (d > 75.0) return vec3(0.0);
+  L /= max(d, 1e-3);
+  float c = dot(-L, uLampDir);
+  float cone = smoothstep(0.76, 0.965, c) + 0.09 * smoothstep(0.15, 0.8, c);        // the beam, and a little spill around it
+  float nl = dot(N, N) > 0.0 ? max(dot(N, L), 0.0) : 0.6;
+  return vec3(1.0, 0.94, 0.82) * uLamp.w * cone * nl / (1.0 + 0.035 * d2) * (1.0 - smoothstep(50.0, 75.0, d));
+}
+
+// Everything that lights the night: the headlamp, and the moon where the shadows (shd) let it through.
+vec3 nightLight(vec3 p, vec3 N, float shd) {
+  float nl = dot(N, N) > 0.0 ? max(dot(N, uMoon.xyz), 0.0) : 0.5;
+  return lampLight(p, N) + uMoonCol * nl * shd;
+}
+
+// One cloud field for the sky and for the shadows the clouds throw on the ground.
+const float CLB = 5300.0, CLT = 6200.0;
+float cloudField(vec2 xz, float hf) {
+  vec2 q = xz / 15000.0 + uWind * uTime * 0.0016;
+  return texture2D(uNoise, q).r * 0.55 + texture2D(uNoise, q * 2.7 + 0.31 + hf * 0.04).a * 0.30 + texture2D(uNoise, q * 7.1 + 0.77 - hf * 0.07).r * 0.15;
+}
+float cloudShadow(vec3 p) {
+  if (uLight.y < 0.03) return 1.0;
+  vec2 q = p.xz + uLight.xz * ((CLB + 300.0 - p.y) / max(uLight.y, 0.12));
+  float cov = mix(0.64, 0.30, uCloud);
+  return 1.0 - 0.62 * smoothstep(cov + 0.03, cov + 0.24, cloudField(q, 0.25)) * (1.0 - uStorm);
+}
+
+// Huts are boxes to the sun: slab test from the shaded point towards it.
+uniform vec4 uHutA[3], uHutB[3];
+float hutShadow(vec3 ro) {
+  float sh = 1.0;
+  for (int i = 0; i < 3; i++) {
+    vec2 d = ro.xz - uHutA[i].xy;
+    if (uHutB[i].x <= 0.0 || abs(d.x) + abs(d.y) > 110.0) continue;
+    vec2 cs = uHutA[i].zw;
+    vec3 o = vec3(d.x * cs.x + d.y * cs.y, ro.y - uHutB[i].z, -d.x * cs.y + d.y * cs.x);
+    vec3 r = vec3(uLight.x * cs.x + uLight.z * cs.y, uLight.y, -uLight.x * cs.y + uLight.z * cs.x);
+    r += vec3(1e-4) * (step(0.0, r) * 2.0 - 1.0);
+    vec3 b = vec3(uHutB[i].x, uHutB[i].w, uHutB[i].y);
+    vec3 t0 = (vec3(-b.x, -9.0, -b.z) - o) / r, t1 = (b - o) / r;
+    vec3 tn = min(t0, t1), tf = max(t0, t1);
+    float a = max(max(max(tn.x, tn.y), tn.z), 0.0), e = min(min(tf.x, tf.y), tf.z);
+    sh = min(sh, 1.0 - smoothstep(0.0, 0.5 + a * 0.06, e - a));
+  }
+  return sh;
+}
+
+vec3 skyBase(vec3 rd) {
+  float day = smoothstep(-0.12, 0.18, uSun.y);
+  float low = 1.0 - smoothstep(0.0, 0.42, uSun.y);
+  float mu = clamp(rd.y, 0.0, 1.0);
+  float cs = max(dot(rd, uSun), 0.0);
+  vec3 zen = mix(vec3(0.010, 0.016, 0.040), vec3(0.050, 0.165, 0.50), day);
+  vec3 hor = mix(vec3(0.022, 0.030, 0.060), vec3(0.40, 0.58, 0.84), day);
+  zen += vec3(0.010, 0.016, 0.034) * uMoon.w * (1.0 - day);          // a moonlit night is a blue one
+  hor += vec3(0.016, 0.022, 0.040) * uMoon.w * (1.0 - day);
+  vec3 warm = mix(vec3(1.0, 0.34, 0.11), vec3(1.0, 0.64, 0.34), smoothstep(-0.05, 0.25, uSun.y));
+  float glow = low * smoothstep(-0.16, 0.02, uSun.y) * (0.16 + 0.84 * pow(cs, 3.0));
+  hor = mix(hor, warm * 0.95, glow * 0.78);
+  vec3 col = mix(hor, zen, pow(mu, 0.42));
+  col += uSunCol * (0.012 * pow(cs, 6.0) + 0.05 * pow(cs, 48.0));
+  vec3 grey = vec3(0.50, 0.54, 0.60) * (0.10 + 0.90 * day);
+  return mix(col, grey, uStorm * 0.93);
+}
+
+vec3 applyFog(vec3 col, vec3 ro, vec3 rd, float d) {
+  float k = rd.y * uFog.y;
+  float integ = abs(k) < 1e-6 ? d : (1.0 - exp(-d * k)) / k;
+  float od = uFog.x * exp(-uFog.y * ro.y) * integ;
+  float f = 1.0 - exp(-od);
+  vec3 fd = normalize(vec3(rd.x, max(rd.y, 0.0) * 0.35 + 0.03, rd.z));
+  return mix(col, skyBase(fd), f);
+}
+`;
+
+// ground height at any point, in grid cells: the 4 m grid plus the 2 m detail layer where it is loaded
+// ── bedded, jointed rock: real ledges and blocks added to the survey surface wherever the mountain is steep.
+// main.js carries the same function (relief) so the ground you stand on is the ground you see. Every term is continuous,
+// so the two agree to a millimetre even where float rounding puts a point in a different bed or block.
+export const RELIEF = /* glsl */ `
+float rh21(vec2 p) { uvec2 q = uvec2(ivec2(floor(p))) * uvec2(1597334673u, 3812015801u); uint n = (q.x ^ q.y) * 1597334673u; return float(n >> 8) * (1.0 / 16777215.0); }
+float rvn(vec2 p) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(rh21(i), rh21(i + vec2(1.0, 0.0)), f.x), mix(rh21(i + vec2(0.0, 1.0)), rh21(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+// value noise with plateaus: blocks on a grid, and short ramps (the joints) between them
+float rpl(vec2 p, float w) {
+  vec2 i = floor(p), f = smoothstep(0.5 - w, 0.5 + w, fract(p));
+  return mix(mix(rh21(i), rh21(i + vec2(1.0, 0.0)), f.x), mix(rh21(i + vec2(0.0, 1.0)), rh21(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float gRelFr = 0.0, gRelE = 0.0;          // also set by relief(): where in its bed the point lies (the riser runs from 0.5 - e to 0.5 + e)
+float gRelJoint = 0.0, gRelGroove = 0.0;          // near a joint between two big blocks (a crack line, a metre or so wide), and in the groove itself
+float gRelOcc = 0.0, gRelLip = 0.0, gRelFine = 0.0;          // set by relief(): the shaded corner at the foot of a step, its worn top edge, and the fine part of the shape
+// Where the rock is a smooth slab: beds fused, few ledges, few holds. Patches some tens of metres across.
+float slabAt(vec2 xz) { return smoothstep(0.53, 0.65, rvn(xz / 31.0 + 113.0) * 0.65 + rvn(xz / 11.0 + 57.0) * 0.35); }
+// Metres to add to the survey height at xz, where the smooth ground stands at height h and rises at ts (tan of its slope).
+// slab: slabAt(xz). fine: the small steps and blocks only shading can show.
+float relief(vec2 xz, float h, float ts, float slab, float fine) {
+  vec2 w = vec2(rvn(xz / 9.0 + 5.3), rvn(xz / 9.0 + 71.9)) - 0.5;
+  vec2 q = vec2(xz.x * 0.8 - xz.y * 0.6, xz.x * 0.6 + xz.y * 0.8) + w * 4.2;           // two sets of joints at angles to the map grid and to each other, both wandering:
+  vec2 q2 = vec2(xz.x * 0.94 + xz.y * 0.34, xz.y * 0.94 - xz.x * 0.34) - w.yx * 2.8;   // big blocks split into smaller ones, none of them square
+  vec2 pb = q / vec2(5.2, 7.6) + 3.7;
+  float blk = rpl(pb, 0.035) * 0.6 + rpl(q2 / vec2(2.1, 3.1) + 9.4, 0.08) * 0.4;      // each block sits a little proud or shy of its neighbours
+  vec2 jd = abs(fract(pb) - 0.5) * vec2(5.2, 7.6);                                     // metres to the nearest joint between big blocks:
+  // not every joint is open: a crack runs along its joint for a few blocks, then closes. These are the lines a climber follows
+  vec2 jw = vec2(smoothstep(0.50, 0.62, rvn(vec2(rh21(vec2(floor(pb.x), 3.0)) * 40.0, pb.y * 0.37))),
+                 smoothstep(0.50, 0.62, rvn(vec2(pb.x * 0.37, rh21(vec2(floor(pb.y), 11.0)) * 40.0)))) * (1.0 - 0.75 * slab);
+  vec2 jj = (1.0 - smoothstep(vec2(0.3), vec2(0.7), jd)) * jw, jg = (1.0 - smoothstep(vec2(0.0), vec2(0.40), jd)) * jw;
+  gRelJoint = max(jj.x, jj.y); gRelGroove = max(jg.x, jg.y);
+  float hw = h + (rvn(vec2(h / 5.3, 3.3)) - 0.5) * 1.3;                                 // beds of uneven thickness
+  float u = (hw + xz.x * 0.11 - xz.y * 0.07 + (rvn(xz / 13.0 + 17.0) - 0.5) * 3.4 + (rvn(xz / 3.9 + 29.0) - 0.5) * 0.8) / 1.7 + blk * 1.37;      // gently dipping, rolling beds, offset from block to block
+  float k = floor(u), f = u - k;
+  float s = (0.65 + 0.45 * rh21(vec2(k, 7.0))) * (0.3 + 0.7 * smoothstep(0.24, 0.50, rvn(vec2(q.x / 4.5 + k * 3.1, k * 1.7))));      // how square this bed's step is: ledges come and go along their length
+  s *= 1.0 - 0.7 * slab;
+  float e = min(max(0.09 + 0.08 * rh21(vec2(k, 23.0)), 0.06 * ts), 0.45);      // and how steep its riser (never thinner than a hand's breadth)
+  gRelFr = f; gRelE = e;
+  float st = smoothstep(0.5 - e, 0.5 + e, f);
+  float d = (st - f) * s * 1.7 + (blk - 0.5) * 0.4 - gRelGroove * 0.20;
+  gRelOcc = s * smoothstep(0.5 - e - 0.20, 0.5 - e, f) * (1.0 - smoothstep(0.5 - e, 0.5 + e * 0.4, f));
+  gRelLip = s * smoothstep(0.5 + e * 0.5, 0.5 + e, f) * (1.0 - smoothstep(0.5 + e, 0.5 + e + 0.07, f));
+  gRelFine = 0.0;
+  if (fine > 0.0) {            // too small for the mesh: returned apart, for the shading only
+    float u2 = u * 3.3 + 0.41, k2 = floor(u2), f2 = u2 - k2;
+    float s2 = 0.15 + 0.6 * rh21(vec2(k2, 41.0)), e2 = 0.10 + 0.08 * rh21(vec2(k2, 57.0));
+    gRelFine = ((smoothstep(0.5 - e2, 0.5 + e2, f2) - f2) * s2 * 0.5 + (rpl(q2 / vec2(0.62, 0.95) + 9.1, 0.10) - 0.5) * 0.11) * fine;
+  }
+  return d;
+}
+`;
+export const GROUND = RELIEF + /* glsl */ `
+uniform sampler2D uHeight;
+uniform sampler2D uRes;
+uniform sampler2D uRelief;      // how much rock relief each cell carries (steep, bare ground only)
+uniform vec3 uRelC;             // the fine rock mesh round the climber: centre x, z; 1 when it is drawn
+uniform vec3 uRelF;             // its relief fades out between these two distances from the centre; z: world metres -> map uv
+uniform float uResOn;
+float resAt(ivec2 q) { float t = (texelFetch(uRes, q, 0).r * 255.0 - 128.0) / 127.0; return sign(t) * pow(abs(t), 1.2) * 14.0; }
+float baseH(vec2 g) {
+  g = clamp(g, 0.0, 2047.999);
+  ivec2 i = ivec2(g); vec2 f = fract(g);
+  float h = mix(mix(texelFetch(uHeight, i, 0).r, texelFetch(uHeight, i + ivec2(1, 0), 0).r, f.x),
+                mix(texelFetch(uHeight, i + ivec2(0, 1), 0).r, texelFetch(uHeight, i + ivec2(1, 1), 0).r, f.x), f.y);
+  if (uResOn > 0.5) {
+    vec2 g2 = g * 2.0; ivec2 j = ivec2(g2); vec2 f2 = fract(g2);
+    h += mix(mix(resAt(j), resAt(j + ivec2(1, 0)), f2.x), mix(resAt(j + ivec2(0, 1)), resAt(j + ivec2(1, 1)), f2.x), f2.y);
+  }
+  return h;
+}
+// the relief as it is built into the ground: full round the climber, gone where the mesh gets too coarse to carry it
+float reliefAt(vec2 xz, float h) {
+  vec2 d = abs(xz - uRelC.xy);
+  float a = uRelC.z * (1.0 - smoothstep(uRelF.x, uRelF.y, max(d.x, d.y)));
+  if (a <= 0.0) return 0.0;
+  a *= texture2D(uRelief, xz * uRelF.z + 0.5 / 2049.0).r;
+  if (a <= 0.0) return 0.0;
+  vec2 g = xz * (uRelF.z * 2049.0), o = vec2(uRelF.z * 2049.0, 0.0);          // in cells; o: one metre
+  float ts = length(vec2(baseH(g + o.xy) - baseH(g - o.xy), baseH(g + o.yx) - baseH(g - o.yx))) * 0.5;
+  return a * relief(xz, h, ts, slabAt(xz), 0.0);
+}
+float groundH(vec2 g) { float h = baseH(g); return h + reliefAt(g / (uRelF.z * 2049.0), h); }
+`;
+// Where things grow. Hash noise in world metres, so nothing repeats; stony ground, flower drifts and
+// the species in each drift all come from here, for the ground colour, the grass and the flowers alike.
+export const PATCH = /* glsl */ `
+float h21(vec2 p) { uvec2 q = uvec2(ivec2(floor(p))) * uvec2(1597334673u, 3812015801u); uint n = (q.x ^ q.y) * 1597334673u; return float(n >> 8) * (1.0 / 16777215.0); }
+float vn(vec2 p) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float fbm2(vec2 p) { return vn(p) * 0.58 + vn(p * 2.13 + 7.1) * 0.29 + vn(p * 4.7 + 3.3) * 0.13; }
+float stonyAt(vec2 xz) { return smoothstep(0.655, 0.73, fbm2(xz / 13.0) * 0.8 + vn(xz / 2.7 + 9.0) * 0.2) * smoothstep(0.40, 0.65, vn(xz / 170.0 + 3.1)); }
+float bloomAt(vec2 xz) { return smoothstep(0.50, 0.66, fbm2(xz / 17.0 + 11.3)) * smoothstep(0.30, 0.55, vn(xz / 140.0 + 31.7)); }
+int speciesAt(vec2 xz) { return int(clamp(vn(xz / 38.0 + 77.7) * 1.7 - 0.35, 0.0, 0.999) * 5.0); }
+// Snow lies in patches, not as a tint. c: how much of the ground it covers here (0..1). The edge of a patch is where this
+// crosses 0.5. The ground, the grass and the flowers all ask it, so a blade never stands green in the middle of a drift.
+float snowField(float c, vec2 xz) {
+  float pn = fbm2(xz / 11.0 + 41.0) * 0.70 + vn(xz / 2.3 + 5.0) * 0.22 + vn(xz / 0.5 + 2.0) * 0.08;
+  return c + (pn - 0.5) * 6.4 * c * (1.0 - c);
+}
+// buttercup, gentian, alpine clover, ox-eye daisy, bellflower
+const vec3 PETAL[5] = vec3[5](vec3(0.90, 0.60, 0.03), vec3(0.045, 0.085, 0.62), vec3(0.74, 0.10, 0.30), vec3(0.86, 0.86, 0.80), vec3(0.32, 0.15, 0.64));
+`;
+
+export const TERRAIN_VS = GROUND + /* glsl */ `
+attribute vec2 aOff;
+uniform float uCell;
+varying vec3 vW;
+varying float vH;
+void main() {
+  vec2 g = clamp(aOff + position.xz, 0.0, 2048.0);
+  vH = baseH(g);
+  vW = vec3(g.x * uCell, vH - position.y, g.y * uCell);
+  gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
+}
+`;
+// The fine mesh that follows the climber: 16 cm posts, so ledges, steps and blocks are real geometry at arm's length.
+export const ROCK_VS = GROUND + /* glsl */ `
+uniform float uCell, uRockStep;
+uniform vec2 uTerr;          // x: half the square, m; y: the step of the ground mesh it sits in, in grid cells
+varying vec3 vW;
+varying float vH;
+// The height the chunked ground mesh has at g: flat triangles between its posts, cut the same way as its index buffer.
+float meshH(vec2 g, float s) {
+  vec2 q = floor(g / s), f = g / s - q, a = q * s;
+  float ha = baseH(a), hb = baseH(a + vec2(s, 0.0)), hc = baseH(a + vec2(0.0, s)), hd = baseH(a + vec2(s));
+  return f.x + f.y < 1.0 ? ha + (hb - ha) * f.x + (hc - ha) * f.y : hd + (hc - hd) * (1.0 - f.x) + (hb - hd) * (1.0 - f.y);
+}
+void main() {
+  vec2 xz = clamp(uRelC.xy + position.xz, 0.0, 2048.0 * uCell), dc = abs(position.xz);
+  float ic = 1.0 / uCell, r = 0.0;
+  vH = baseH(xz * ic);
+  // Round its rim it settles onto the ground mesh's own triangles, so the two meet without a crack to see the sky through.
+  float rim = smoothstep(uTerr.x - 1.6, uTerr.x - 0.4, max(dc.x, dc.y));
+  if (rim > 0.0) vH = mix(vH, meshH(xz * ic, uTerr.y), rim);
+  float a = uRelC.z * (1.0 - smoothstep(uRelF.x, uRelF.y, max(dc.x, dc.y)));
+  if (a > 0.0) a *= texture2D(uRelief, xz * uRelF.z + 0.5 / 2049.0).r;
+  if (a > 0.0) {
+    vec2 gd = vec2(baseH((xz + vec2(1.0, 0.0)) * ic) - baseH((xz - vec2(1.0, 0.0)) * ic), baseH((xz + vec2(0.0, 1.0)) * ic) - baseH((xz - vec2(0.0, 1.0)) * ic)) * 0.5;
+    float ts = length(gd), sb = slabAt(xz);
+    r = relief(xz, vH, ts, sb, 0.0);
+    // A grid of posts cannot follow a step edge that runs across it: the riser comes out as teeth. So the posts nearest the foot
+    // and the lip of each riser slide up or down the slope onto that line, and the edges are built clean.
+    if (position.y == 0.0 && ts > 0.3) {
+      vec2 up = gd / ts;
+      float ft = gRelFr < 0.5 ? 0.5 - gRelE : 0.5 + gRelE, ds = (ft - gRelFr) * 1.7 / ts;
+      if (abs(ds) < 0.9 * uRockStep) {          // close enough that a triangle of this post could straddle the line
+        for (int i = 0; i < 4; i++) {
+          xz += up * ds; vH = baseH(xz * ic); r = relief(xz, vH, ts, sb, 0.0);
+          ds = clamp((ft - gRelFr) * 1.7 / ts, -0.4 * uRockStep, 0.4 * uRockStep);
+        }
+      }
+    }
+    r *= a;
+  }
+  vW = vec3(xz.x, vH + r - position.y, xz.y);
+  gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
+}
+`;
+
+export const SHADOW_VS = /* glsl */ `
+varying vec2 vUv;
+void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
+`;
+
+// Soft terrain self-shadowing: march the heightfield towards the sun for every texel.
+export const SHADOW_FS = /* glsl */ `
+uniform sampler2D uHeight;
+uniform vec3 uSun;
+uniform float uCell, uHmax;
+varying vec2 vUv;
+float H(vec2 g) {
+  g = clamp(g, 0.0, 2047.999);
+  ivec2 i = ivec2(g);
+  vec2 f = fract(g);
+  float a = texelFetch(uHeight, i, 0).r, b = texelFetch(uHeight, i + ivec2(1, 0), 0).r;
+  float c = texelFetch(uHeight, i + ivec2(0, 1), 0).r, d = texelFetch(uHeight, i + ivec2(1, 1), 0).r;
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+void main() {
+  vec2 g = vUv * 2049.0 - 0.5;
+  float hl = max(length(uSun.xz), 1e-4);
+  vec2 dir = uSun.xz / hl / uCell;
+  float tanE = uSun.y / hl;
+  float h0 = H(g) + 0.6;
+  float sh = 1.0, t = 5.0;
+  if (uSun.y <= 0.0) { sh = 0.0; }
+  else for (int i = 0; i < 280; i++) {
+    vec2 q = g + dir * t;
+    float hr = h0 + tanE * t;
+    if (q.x < 0.0 || q.y < 0.0 || q.x > 2048.0 || q.y > 2048.0 || hr > uHmax) break;
+    sh = min(sh, 0.5 + 0.5 * (hr - H(q)) / (t * 0.03 + 1.0));
+    if (sh <= 0.0) break;
+    t += max(4.0, t * 0.016);
+  }
+  gl_FragColor = vec4(vec3(clamp(sh, 0.0, 1.0)), 1.0);
+}
+`;
+
+export const SKY_VS = /* glsl */ `
+varying vec3 vDir;
+void main() {
+  vDir = position;
+  vec4 mv = viewMatrix * vec4(position + cameraPosition, 1.0);
+  gl_Position = projectionMatrix * mv;
+  gl_Position.z = gl_Position.w * 0.99999;
+}
+`;
+
+export const SKY_FS = COMMON + /* glsl */ `
+varying vec3 vDir;
+uniform float uAurora;
+// Density inside the cloud slab: flat bases, tops that thin out, so thick parts of the field tower.
+float cloudD(vec3 p) {
+  float hf = (p.y - CLB) / (CLT - CLB);
+  float cov = mix(0.64, 0.30, uCloud);
+  float d = cloudField(p.xz, hf) - 0.26 * hf * hf - 0.22 * (1.0 - smoothstep(0.0, 0.22, hf));
+  return smoothstep(cov, cov + 0.17, d);
+}
+const float MOONR = 0.0210;        // the moon's radius in the sky, radians: four to five times life size so the phase reads
+float seaM(vec2 q, vec2 c, float r) { vec2 d = (q - c) / r; return 1.0 - smoothstep(0.35, 1.0, dot(d, d)); }
+void main() {
+  vec3 rd = normalize(vDir);
+  vec3 col = skyBase(rd);
+  float cs = max(dot(rd, uSun), 0.0);
+  // sun disc
+  col += uSunCol * 6.0 * smoothstep(0.99985, 0.99995, cs) * (1.0 - uStorm);
+  // the Milky Way, where it really is: a band along the galactic plane, brightest towards the centre in Sagittarius.
+  // (The stars themselves are drawn as points from the Yale Bright Star Catalogue.)
+  float night = 1.0 - smoothstep(-0.16, -0.03, uSun.y);
+  if (night > 0.0 && rd.y > -0.02) {
+    vec3 e = rd * uStarM;                                             // back into the catalogue's frame
+    const vec3 GP = vec3(-0.8676, 0.4560, -0.1981), GC = vec3(-0.0550, -0.4839, -0.8734);
+    float b = dot(e, GP), lc = dot(e, GC), ls = dot(e, cross(GP, GC));
+    vec2 gq = vec2(atan(ls, lc), asin(clamp(b, -1.0, 1.0)));          // galactic longitude and latitude
+    float n1 = texture2D(uNoise, gq * 0.50 + 0.2).r, n2 = texture2D(uNoise, gq * 1.7 + 0.6).a, n3 = texture2D(uNoise, gq * 4.3 + 0.1).r;
+    float w = 0.15 + 0.10 * smoothstep(0.2, 1.0, lc);                 // wider at the bulge
+    float band = exp(-b * b / (w * w)) * (0.30 + 0.70 * smoothstep(-0.5, 1.0, lc));
+    band *= 0.35 + 1.3 * n1 * (0.5 + n2) * (0.7 + 0.6 * n3);          // star clouds
+    band *= 0.30 + 0.70 * smoothstep(0.0, 0.06, abs(b + (n1 - 0.5) * 0.16 + (n2 - 0.5) * 0.05));          // the dark rift of dust down the middle
+    col += vec3(0.60, 0.66, 0.85) * band * 0.060 * night * (1.0 - uStorm) * smoothstep(-0.02, 0.25, rd.y) * (1.0 - 0.6 * uMoon.w);
+  }
+  // Northern lights. This far south they only show in a strong solar storm, and then low in the north: a green arc on the
+  // horizon with red rays standing over it.
+  if (uAurora > 0.001 && night > 0.0 && rd.y > 0.0 && rd.z < 0.35) {
+    float az = atan(rd.x, -rd.z), el = asin(clamp(rd.y, 0.0, 1.0)), t = uTime * 0.012;
+    float ray = texture2D(uNoise, vec2(az * 0.55 + t * 0.30, 0.37 + t * 0.11)).r, rayF = texture2D(uNoise, vec2(az * 2.3 - t * 0.50, 0.71 + t * 0.07)).a;
+    float rays = 0.30 + 1.6 * smoothstep(0.35, 0.80, ray) * (0.5 + rayF);
+    float sway = (texture2D(uNoise, vec2(az * 0.30 + t * 0.20, 0.13)).r - 0.5) * 0.07;
+    float span = exp(-az * az / 1.1);
+    float ag = smoothstep(0.015, 0.06, el + sway) * exp(-max(el + sway - 0.06, 0.0) / 0.07) * (0.7 + 0.3 * rays);
+    float ar = smoothstep(0.04, 0.16, el) * exp(-max(el - 0.16, 0.0) / 0.22) * rays;
+    col += (vec3(0.16, 0.85, 0.40) * ag * 0.30 + vec3(0.95, 0.12, 0.30) * ar * 0.28) * span * uAurora * night * (1.0 - uStorm) * (1.0 - 0.5 * uMoon.w);
+  }
+  // The moon: a ball lit by the sun from wherever the sun really is, so the phase and the tilt of the crescent come out by themselves.
+  float mc = dot(rd, uMoon.xyz);
+  float nightM = 1.0 - smoothstep(-0.10, 0.05, uSun.y);
+  if (uMoon.y > -0.04) {
+    col += vec3(0.55, 0.66, 0.92) * uMoon.w * (0.07 * pow(max(mc, 0.0), 1800.0) + 0.012 * pow(max(mc, 0.0), 50.0)) * (1.0 - uStorm);      // its glow in the air
+    if (mc > 0.9997) {
+      vec3 pole = uStarM * vec3(0.0, 1.0, 0.0);
+      vec3 my = normalize(pole - uMoon.xyz * dot(pole, uMoon.xyz)), mx = cross(uMoon.xyz, my);      // north up, west to the right, as it hangs in the sky
+      vec2 q = vec2(dot(rd, mx), dot(rd, my)) / MOONR;
+      float r = length(q);
+      if (r < 1.0) {
+        float z = sqrt(1.0 - r * r);
+        vec3 n = q.x * mx + q.y * my - z * uMoon.xyz;
+        float ndl = dot(n, uSun);
+        float lit = smoothstep(-0.02, 0.10, ndl) * (0.62 + 0.38 * clamp(ndl, 0.0, 1.0));
+        // the seas of the near side, roughly where they are
+        float sea = seaM(q, vec2(-0.25, 0.52), 0.29) + seaM(q, vec2(0.27, 0.45), 0.19) + seaM(q, vec2(0.42, 0.15), 0.21) + seaM(q, vec2(0.78, 0.28), 0.11)
+          + seaM(q, vec2(0.68, -0.07), 0.15) + seaM(q, vec2(0.50, -0.27), 0.10) + seaM(q, vec2(-0.62, 0.20), 0.33) + seaM(q, vec2(-0.22, -0.36), 0.22)
+          + seaM(q, vec2(-0.58, -0.40), 0.12) + seaM(q, vec2(-0.02, 0.80), 0.12) * 0.6;
+        float nz = texture2D(uNoise, q * 0.21 + 0.37).r;
+        float alb = (1.0 - 0.52 * clamp(sea * (0.75 + 0.5 * nz), 0.0, 1.0)) * (0.90 + 0.20 * nz);
+        alb += 0.22 * seaM(q, vec2(-0.10, -0.68), 0.07) + 0.12 * seaM(q, vec2(-0.35, 0.15), 0.05);      // Tycho and Copernicus
+        float ext = smoothstep(-0.02, 0.22, rd.y);                       // low moons are dim and orange
+        vec3 tint = mix(vec3(1.0, 0.52, 0.22), vec3(1.0, 0.97, 0.90), ext);
+        vec3 mcol = tint * alb * lit * mix(0.34, 2.1, nightM) * (0.30 + 0.70 * ext) + vec3(0.016, 0.020, 0.028) * alb * nightM;      // sunlight, and earthshine on the dark part
+        col = mix(col, col * (1.0 - nightM) + mcol, (1.0 - smoothstep(0.92, 1.0, r)) * (1.0 - uStorm));
+      }
+    }
+  }
+  // clouds: a slab between 5300 and 6500 m, above every summit on the map
+  if (rd.y > 0.012) {
+    vec3 ro = cameraPosition;
+    float day = smoothstep(-0.12, 0.15, uSun.y);
+    float hz = smoothstep(0.012, 0.10, rd.y);
+    vec3 hazeC = skyBase(vec3(rd.x, 0.02, rd.z));
+    vec3 shade = vec3(0.30, 0.34, 0.42) * (0.12 + 0.88 * day + 0.22 * uMoon.w);
+    if (uCloudQ > 0.5) {
+      // march through the slab; each sample looks twice towards the sun for its own shadow
+      float t0 = (CLB - ro.y) / rd.y, t1 = min((CLT - ro.y) / rd.y, t0 + 12000.0);
+      float dt = (t1 - t0) / 24.0, T = 1.0;
+      float j = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+      float ph = 0.50 + 1.3 * pow(cs, 7.0);          // silver lining towards the sun
+      vec3 L = vec3(0.0);
+      for (int i = 0; i < 24; i++) {
+        vec3 p = ro + rd * (t0 + (float(i) + j) * dt);
+        float d = cloudD(p);
+        if (d > 0.01) {
+          float ds = cloudD(p + uSun * 150.0) + cloudD(p + uSun * 420.0);
+          float hf = (p.y - CLB) / (CLT - CLB);
+          vec3 c = shade * (0.50 + 0.75 * hf) + uSunCol * ph * exp(-ds * 1.25) * 0.40;
+          float a = 1.0 - exp(-d * dt * 0.0040);
+          L += T * a * c; T *= 1.0 - a;
+          if (T < 0.03) break;
+        }
+      }
+      float nearF = exp(-t0 / 70000.0);
+      L = mix((1.0 - T) * hazeC, L, nearF);
+      col = mix(col, col * T + L, hz);
+    } else {
+      // one flat layer of the same field
+      float t = (CLB + 300.0 - ro.y) / (rd.y + 0.05);
+      vec2 q = ro.xz + rd.xz * t;
+      float d = cloudField(q, 0.25);
+      float cov = mix(0.64, 0.30, uCloud);
+      float m = smoothstep(cov, cov + 0.22, d);
+      float dl = cloudField(q + uSun.xz * 300.0, 0.25);
+      float lit = clamp(0.55 + (d - dl) * 5.0, 0.0, 1.0);
+      vec3 cl = mix(shade, vec3(0.16) + uSunCol * 0.34, lit);
+      cl = mix(cl, hazeC, 0.25);
+      col = mix(col, cl, m * smoothstep(0.012, 0.16, rd.y) * 0.92);
+    }
+  }
+  // in a snowstorm you are inside the cloud: the sky is the same grey murk as the air round you
+  float sod = uFog.x * exp(-uFog.y * cameraPosition.y) / (uFog.y * max(rd.y, 0.04));
+  col = mix(col, skyBase(normalize(vec3(rd.x, max(rd.y, 0.0) * 0.35 + 0.03, rd.z))), (1.0 - exp(-sod)) * smoothstep(0.5, 0.9, uStorm));
+  gl_FragColor = vec4(col, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
+export const SNOW_VS = COMMON + GROUND + /* glsl */ `
+// Falling and blowing snow: every flake is a short streak along the way it is moving, as the eye smears it.
+// Three nested boxes round the camera (thick near, thin far) plus spindrift that runs along the ground.
+attribute vec4 aSeed;
+uniform vec3 uWindV, uDrift;      // the wind now (m/s) and how far it has carried the snow so far (m)
+uniform float uAmount, uSpin, uCell;
+uniform vec2 uView;               // aspect, screen height in pixels
+varying vec3 vQ;                  // x: across, y: along, z: streak length, all in flake radii
+varying vec4 vCol;
+void main() {
+  float r = aSeed.w, r1 = fract(r * 37.7), r2 = fract(r * 91.3), r3 = fract(r * 153.1);
+  vec3 cam = cameraPosition;
+  gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vQ = vec3(0.0); vCol = vec4(0.0);
+  if (r3 > uAmount) return;                     // a storm comes on flake by flake
+  bool drift = r < 0.14;                        // spindrift
+  float B, rad, fall, sp;
+  if (drift) { B = 34.0; rad = 0.009 + 0.011 * r1; fall = 0.0; sp = 1.1 + 0.5 * r2; }
+  else if (r < 0.40) { B = 9.0; rad = 0.0032 + 0.0042 * r1; fall = 1.0 + 1.2 * r2; sp = 0.8 + 0.4 * r1; }
+  else if (r < 0.82) { B = 24.0; rad = 0.0045 + 0.0065 * r1; fall = 0.9 + 1.3 * r2; sp = 0.8 + 0.4 * r1; }
+  else { B = 52.0; rad = 0.009 + 0.012 * r1; fall = 0.9 + 1.2 * r2; sp = 0.8 + 0.4 * r1; }
+  vec3 vel = vec3(uWindV.x * sp, -fall, uWindV.z * sp);
+  vec3 p = aSeed.xyz * B + vec3(uDrift.x * sp, -fall * uTime, uDrift.z * sp);
+  float ph = r * 628.0;                         // each flake wanders on its own little spiral
+  float ws = length(uWindV);
+  vec3 fl = vec3(sin(uTime * (1.3 + r1) + ph), 0.35 * sin(uTime * (2.1 + r2) + ph * 1.7), cos(uTime * (1.1 + r2) + ph * 0.7)) * (0.10 + 0.25 * r2) * (1.0 + 0.3 * ws);      // the harder it blows, the wilder
+  p += fl;
+  p = mod(p - cam, B) - B * 0.5 + cam;
+  float a = 1.0;
+  if (drift) {
+    float lift = r1 * r1;
+    p.y = baseH(p.xz / uCell) + 0.03 + 0.8 * lift + 0.08 * sin(uTime * 3.0 + ph);
+    vel.y = 0.0;
+    a = uSpin * (1.0 - 0.6 * lift) * smoothstep(0.42, 0.66, textureLod(uNoise, (p.xz - uDrift.xz * 0.8) / 23.0, 0.0).r);     // it runs in streamers
+  }
+  vec4 mv = viewMatrix * vec4(p, 1.0);
+  float depth = -mv.z, dist = length(p - cam);
+  vec3 tail = mv.xyz - mat3(viewMatrix) * (vel + vec3(fl.z * (1.3 + r1), 0.0, -fl.x * (1.1 + r2))) * 0.013;
+  if (a < 0.01 || depth < 0.12 || -tail.z < 0.12) return;
+  vec4 ch = projectionMatrix * mv, ct = projectionMatrix * vec4(tail, 1.0);
+  vec2 asp = vec2(uView.x, 1.0);
+  vec2 sh = ch.xy / ch.w, st = ct.xy / ct.w, d = (sh - st) * asp;
+  float len = length(d);
+  vec2 dir = len > 1e-5 ? d / len : vec2(0.0, 1.0);
+  float rN = rad * projectionMatrix[1][1] / depth, minR = 1.5 / uView.y;
+  float maxR = 9.0 / uView.y, thin = min(1.0, rN / minR) * min(1.0, maxR / rN);          // never less than a pixel, never a blob in your face
+  rN = clamp(rN, minR, maxR);
+  float L = len / rN;
+  vec2 q = mix(sh, st, position.y) * asp + dir * rN * (1.0 - 2.0 * position.y) + vec2(-dir.y, dir.x) * rN * position.x;
+  gl_Position = vec4(q / asp, ch.z / ch.w, 1.0);
+  vQ = vec3(position.x, position.y < 0.5 ? -1.0 : L + 1.0, L);
+  a *= thin * smoothstep(B * 0.5, B * 0.36, dist) * smoothstep(0.15, 0.9, depth) * (2.2 / (2.2 + L));
+  a *= exp(-0.6 * uFog.x * exp(-uFog.y * cam.y) * dist);
+  vec3 lit = skyBase(vec3(0.0, 1.0, 0.0)) * 1.5 + uSunCol * 0.30 + lampLight(p, vec3(0.0)) * 4.0 + uMoonCol * 0.6;
+  vCol = vec4(lit, min(1.0, a * (0.75 + 0.5 * r2)));
+}
+`;
+
+export const SNOW_FS = /* glsl */ `
+varying vec3 vQ;
+varying vec4 vCol;
+void main() {
+  float yc = clamp(vQ.y, 0.0, vQ.z);
+  float a = smoothstep(1.0, 0.2, length(vec2(vQ.x, vQ.y - yc))) * vCol.a;
+  if (a < 0.004) discard;
+  gl_FragColor = vec4(vCol.rgb, a);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
+export const GRASS_VS = GROUND + PATCH + /* glsl */ `
+attribute vec3 aSeed;   // xz: where it stands in its square, y: how tall
+attribute vec4 aRnd;    // dice of its own, so nothing about a blade follows from where it stands (that drew stripes)
+uniform sampler2D uNorm, uMask, uNoise;
+uniform float uCell, uTime, uSnowAdd, uStorm;
+uniform vec3 uCenter;
+varying vec3 vW;
+varying vec2 vUv;
+varying vec3 vInfo;   // x: 0 root .. 1 tip, y: hue, z: presence
+varying vec4 vKind;   // x: 1 straw .. -1 broad herb, y: snow on the blade, z: its own shade, w: high-meadow tan
+void main() {
+  // three nested squares round the walker share the blades: thick and fine at your feet, sparse and broader further out
+  float rs = aRnd.x;
+  float B = rs < 0.52 ? 13.0 : rs < 0.84 ? 30.0 : 90.0;          // the outer square reaches 43 m: past that the eye sees the sward as a tone
+  float wide = rs < 0.52 ? 1.0 : rs < 0.84 ? 1.7 : 3.2;
+  vec2 xz = mod(aSeed.xz * B - uCenter.xz, B) - B * 0.5 + uCenter.xz;
+  vec2 g = xz / uCell;
+  vec2 uv = (g + 0.5) / 2049.0;
+  float h = baseH(g);          // not groundH: the rock steps it adds lie on steep bare ground, where no grass grows, and working them out for every blade cost more than the blades
+  vec4 nt = textureLod(uNorm, uv, 0.0);
+  vec2 nxz = nt.xy * 2.0 - 1.0;
+  float slope = 1.0 - sqrt(max(1.0 - dot(nxz, nxz), 1e-3));
+  vec4 mk = textureLod(uMask, uv, 0.0);
+  vec4 n0 = textureLod(uNoise, xz / 4200.0, 0.0);
+  float n1 = textureLod(uNoise, xz / 620.0 + 0.37, 0.0).r;
+  float gAlt = 1.0 - smoothstep(2400.0, 2880.0, h + (n1 - 0.5) * 320.0 + (n0.a - 0.5) * 260.0);
+  float pres = gAlt * (1.0 - smoothstep(0.14, 0.27, slope)) * (1.0 - smoothstep(0.15, 0.4, mk.r));
+  // Toward the edge of its square a blade drops out at its own distance, so the sward thins over many metres instead of all of it
+  // shrinking at once into a ring that walks with you.
+  float edgeK = 1.0 - smoothstep(B * 0.16, B * 0.48, length(xz - uCenter.xz));
+  pres *= step(fract(aRnd.w * 71.31 + aRnd.y * 13.17), edgeK) * (0.6 + 0.4 * edgeK);
+  if (pres < 0.002) { gl_Position = vec4(0.0, 0.0, -2.0, 1.0); return; }          // no blade here: skip the rest
+  pres *= 1.0 - 0.85 * stonyAt(xz);          // bare, stony patches
+  // the sward stands in tussocks with shorter turf between, and is cropped shorter the higher you go
+  vec2 tq = mat2(0.80, 0.60, -0.60, 0.80) * xz;          // turned, so the tussocks do not sit in rows along the map
+  float tuft = mix(vn(tq * 1.45 + 3.7), vn(tq.yx * 2.9 + 41.0), 0.35), sward = vn(tq / 7.0 + 19.0);
+  float r1 = aRnd.y, r2 = aRnd.z, r3 = aRnd.w;
+  float straw = step(r1, 0.13);                               // last year's dead stalks
+  float leaf = step(0.13, r1) * step(r1, 0.24);               // broad-leaved herbs, low
+  float high = smoothstep(2450.0, 2900.0, h);
+  float ht = (0.07 + 0.20 * aSeed.y) * (0.45 + 1.1 * tuft * tuft + 0.5 * sward) * mix(1.0, 0.6, high) * (1.0 + 0.45 * straw - 0.55 * leaf);
+  // snow: the same patches as the ground. A drift buries the grass; only a stalk here and there stands through,
+  // and where a patch has just melted back the grass lies flat and yellow
+  float snowLine = 3080.0 - 950.0 * uSnowAdd + (n0.r - 0.5) * 520.0 + nxz.y * 380.0 - (1.0 - nt.z) * 520.0;
+  float sM = snowField(smoothstep(-130.0, 130.0, h + (n1 - 0.5) * 240.0 - snowLine), xz);
+  float sn = smoothstep(0.46, 0.54, sM), rim = smoothstep(0.30, 0.48, sM) * (1.0 - sn);
+  float poke = step(0.80, r2);
+  ht *= mix(1.0, poke * (0.35 + 0.4 * straw), sn) * (1.0 - 0.45 * rim);
+  pres *= mix(1.0, poke, sn);
+  ht *= pres;
+  float ang = fract(r3 * 9.37) * 6.2832;
+  vec2 dir = vec2(cos(ang), sin(ang));
+  float t = position.y;
+  float wind = (sin(uTime * 1.7 + xz.x * 0.35 + xz.y * 0.27) * 0.5 + sin(uTime * 3.1 + xz.x * 1.3) * 0.2) * (1.0 + 1.6 * uStorm) + 1.1 * uStorm;
+  vec3 wp = vec3(xz.x, h + t * ht, xz.y);
+  wp.xz += dir * position.x * (0.0035 + 0.0045 * r3) * wide * (1.0 + 1.6 * leaf - 0.35 * straw) * step(0.02, pres);
+  vec2 lean = vec2(dir.y, -dir.x) * (fract(r3 * 23.7) - 0.5) * (0.9 + 0.8 * leaf + 1.2 * rim) + vec2(0.95, 0.31) * wind * 0.22;
+  wp.xz += lean * t * t * ht;
+  wp.y -= min(dot(lean, lean) * 0.35, 0.6) * t * t * ht;          // a bent blade stands lower
+  vW = wp;
+  vUv = uv;
+  vInfo = vec3(t, fract(r3 * 3.71), pres);
+  float dust = smoothstep(-600.0, -100.0, h + (n1 - 0.5) * 240.0 - snowLine) * smoothstep(0.02, 0.25, uSnowAdd) * (0.45 + 0.4 * r2);          // new snow catches on the blades first
+  vKind = vec4(mix(straw - leaf, 1.0, 0.75 * rim), max(smoothstep(0.22, 0.50, sM), dust), 0.78 + 0.44 * r2, high);
+  gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
+}
+`;
+
+export const GRASS_FS = COMMON + /* glsl */ `
+uniform sampler2D uShadow;
+varying vec3 vW;
+varying vec2 vUv;
+varying vec3 vInfo;
+varying vec4 vKind;
+void main() {
+  if (vInfo.z < 0.02) discard;
+  vec3 root = mix(vec3(0.030, 0.11, 0.012), vec3(0.06, 0.17, 0.02), vInfo.y);
+  vec3 tip = mix(vec3(0.11, 0.30, 0.04), vec3(0.30, 0.40, 0.08), vInfo.y);
+  vec3 alb = mix(root, tip, vInfo.x);
+  vec3 ph = texture2D(uOrtho, vW.xz / 8000.0, 2.0).rgb;
+  float green = smoothstep(0.98, 1.12, ph.g / max(max(ph.r, ph.b), 0.01));       // only where the photo is meadow too
+  alb = mix(alb, max(mix(vec3(dot(ph, vec3(0.3, 0.59, 0.11))), ph, 1.55), 0.0) * mix(0.32, 0.80, vInfo.x), 0.6 * green * uOrthoOn);
+  float straw = max(vKind.x, 0.0), leaf = max(-vKind.x, 0.0);
+  alb = mix(alb, alb * vec3(0.55, 0.85, 0.72), leaf);                             // herbs: darker, bluer green
+  alb = mix(alb, mix(vec3(0.15, 0.115, 0.05), vec3(0.50, 0.42, 0.21), vInfo.x), clamp(straw + vKind.w * 0.45 * (0.4 + vInfo.y), 0.0, 1.0));
+  alb *= vKind.z;
+  alb = mix(alb, vec3(0.84, 0.88, 0.94), vKind.y * smoothstep(0.2, 0.8, vInfo.x) * 0.8);      // snow caught on the blades
+  float shd = texture2D(uShadow, vUv).r * cloudShadow(vW) * hutShadow(vW + vec3(0.0, 0.1, 0.0));
+  vec3 V = vW - cameraPosition;
+  float dist = length(V);
+  V /= dist;
+  float back = pow(max(dot(V, uSun), 0.0), 3.0) * vInfo.x;
+  vec3 sun = uSunCol * (0.30 + 0.45 * max(uSun.y, 0.0) + 0.7 * back) * shd * (0.50 + 0.50 * vInfo.x);      // the roots stand in each other's shade
+  vec3 amb = skyBase(vec3(0.0, 1.0, 0.0)) * (0.25 + 0.75 * vInfo.x);
+  vec3 col = alb * (sun + amb + nightLight(vW, vec3(0.0), shd));
+  col = applyFog(col, cameraPosition, V, dist);
+  gl_FragColor = vec4(col, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
+// Wildflowers: instanced plants in a square that follows the walker, like the grass.
+export const FLOWER_VS = GROUND + PATCH + /* glsl */ `
+attribute vec3 aSeed;
+attribute float aPart;      // 0 stem, 1 petal, 2 centre, 3 leaf
+uniform sampler2D uNorm, uMask, uNoise;
+uniform float uCell, uTime, uSnowAdd;
+uniform vec3 uCenter;
+varying vec3 vW;
+varying vec2 vUv;
+varying vec4 vCol;          // rgb albedo, a: light factor
+const float HT[5] = float[5](0.27, 0.10, 0.16, 0.22, 0.25);
+const float RAD[5] = float[5](0.036, 0.032, 0.042, 0.042, 0.032);
+const vec3 EYE[5] = vec3[5](vec3(0.55, 0.26, 0.01), vec3(0.75, 0.80, 0.85), vec3(0.85, 0.45, 0.50), vec3(0.85, 0.55, 0.03), vec3(0.80, 0.75, 0.40));
+void main() {
+  const float B = 40.0;
+  vec2 xz = mod(aSeed.xz * B - uCenter.xz, B) - B * 0.5 + uCenter.xz;
+  vec2 g = xz / uCell;
+  vec2 uv = (g + 0.5) / 2049.0;
+  float h = baseH(g);          // see GRASS_VS
+  vec4 nt = textureLod(uNorm, uv, 0.0);
+  vec2 nxz = nt.xy * 2.0 - 1.0;
+  float slope = 1.0 - sqrt(max(1.0 - dot(nxz, nxz), 1e-3));
+  vec4 mk = textureLod(uMask, uv, 0.0);
+  vec4 n04 = textureLod(uNoise, xz / 4200.0, 0.0);
+  float n0 = n04.a;
+  float n1 = textureLod(uNoise, xz / 620.0 + 0.37, 0.0).r;
+  float gAlt = 1.0 - smoothstep(2400.0, 2880.0, h + (n1 - 0.5) * 320.0 + (n0 - 0.5) * 260.0);
+  float pres = gAlt * (1.0 - smoothstep(0.14, 0.27, slope)) * (1.0 - smoothstep(0.15, 0.4, mk.r));
+  if (pres < 0.35) { gl_Position = vec4(0.0, 0.0, -2.0, 1.0); return; }          // none here (see keep below): skip the rest
+  pres *= 1.0 - stonyAt(xz);
+  float r1 = fract(aSeed.y * 57.31), r2 = fract(aSeed.y * 113.7);
+  float keep = step(aSeed.y, bloomAt(xz) * 0.95 + 0.03) * step(0.35, pres) * (1.0 - smoothstep(B * 0.34, B * 0.48, length(xz - uCenter.xz)));
+  float snowLine = 3080.0 - 950.0 * uSnowAdd + (n04.r - 0.5) * 520.0 + nxz.y * 380.0 - (1.0 - nt.z) * 520.0;
+  keep *= step(snowField(smoothstep(-130.0, 130.0, h + (n1 - 0.5) * 240.0 - snowLine), xz), 0.40);          // none in the snow, or where it has only just gone
+  int sp = speciesAt(xz);
+  if (r2 > 0.86) sp = int(r1 * 4.999);                     // strays from the next drift over
+  float grow = keep * (0.75 + 0.5 * r1);
+  float ht = HT[sp] * grow, rad = RAD[sp] * (0.8 + 0.4 * r2) * keep;
+  float ang = r1 * 6.2832;
+  vec2 dir = vec2(cos(ang), sin(ang)), perp = vec2(dir.y, -dir.x);
+  float wind = sin(uTime * 1.7 + xz.x * 0.35 + xz.y * 0.27) * 0.5 + sin(uTime * 3.1 + xz.x * 1.3) * 0.2;
+  vec2 lean = (dir * (r2 - 0.5) * 0.5 + vec2(0.8, 0.3) * wind * 0.28) * ht;
+  vec3 base = vec3(xz.x, h, xz.y), wp, col;
+  float lit = 1.0;
+  if (aPart < 0.5) {
+    float t = position.y;
+    wp = base + vec3(lean.x * t * t, t * ht, lean.y * t * t);
+    wp.xz += perp * position.x * 0.0035;
+    col = mix(vec3(0.04, 0.13, 0.02), vec3(0.10, 0.26, 0.04), t); lit = 0.6 + 0.4 * t;
+  } else if (aPart > 2.5) {
+    vec2 o = (dir * position.x + perp * position.z) * 0.075 * grow;
+    wp = base + vec3(o.x, position.y * 0.06 * grow, o.y);
+    col = mix(vec3(0.04, 0.14, 0.02), vec3(0.09, 0.24, 0.04), abs(position.x)); lit = 0.85;
+  } else {
+    vec2 o = dir * position.x + perp * position.z;
+    vec2 ld = lean / max(length(lean), 1e-4);
+    wp = base + vec3(lean.x, ht, lean.y) + vec3(o.x, position.y + dot(o, ld) * 0.45, o.y) * rad;
+    float r = length(position.xz);
+    col = aPart > 1.5 ? EYE[sp] : mix(PETAL[sp] * 0.55, PETAL[sp], smoothstep(0.15, 0.8, r));
+  }
+  vW = wp;
+  vUv = uv;
+  vCol = vec4(col, lit);
+  gl_Position = keep > 0.5 ? projectionMatrix * viewMatrix * vec4(wp, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
+}
+`;
+
+export const FLOWER_FS = COMMON + /* glsl */ `
+uniform sampler2D uShadow;
+varying vec3 vW;
+varying vec2 vUv;
+varying vec4 vCol;
+void main() {
+  float shd = texture2D(uShadow, vUv).r;
+  vec3 V = vW - cameraPosition;
+  float dist = length(V);
+  V /= dist;
+  float back = pow(max(dot(V, uSun), 0.0), 3.0);
+  vec3 sun = uSunCol * (0.34 + 0.5 * max(uSun.y, 0.0) + 0.5 * back) * shd;
+  vec3 amb = skyBase(vec3(0.0, 1.0, 0.0)) * 0.75;
+  vec3 col = vCol.rgb * (sun + amb + nightLight(vW, vec3(0.0), shd)) * vCol.a;
+  col = applyFog(col, cameraPosition, V, dist);
+  gl_FragColor = vec4(col, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
+// ───────────── stars: the Yale Bright Star Catalogue as points, placed for Zermatt's latitude and the hour ─────────────
+export const STAR_VS = COMMON + /* glsl */ `
+attribute vec3 aInfo;     // magnitude, colour index B-V, a random number (below zero: a planet or a satellite, which shines steadily)
+uniform float uStarPx;
+varying vec3 vCol;
+void main() {
+  vec3 d = uStarM * position;
+  float flux = pow(2.512, -aInfo.x);                            // Vega = 1
+  float night = 1.0 - smoothstep(-0.15, -0.03, uSun.y);
+  if (aInfo.z < 0.0) night = mix(night, 1.0 - smoothstep(-0.085, 0.0, uSun.y), clamp(flux / 25.0, 0.0, 1.0));      // the brightest planets come out in the dusk
+  float air = smoothstep(-0.01, 0.24, d.y);                     // the thick air near the horizon dims and steadies nothing: stars there flicker
+  float t = (CLB + 300.0 - cameraPosition.y) / (max(d.y, 0.0) + 0.05);
+  float cov = mix(0.64, 0.30, uCloud);
+  float cl = smoothstep(cov - 0.02, cov + 0.16, cloudField(cameraPosition.xz + d.xz * t, 0.25));
+  float vis = night * (0.20 + 0.80 * air) * step(0.0, d.y) * (1.0 - cl) * (1.0 - uStorm);
+  vis *= step(dot(d, uMoon.xyz), 0.99978) * (1.0 - 0.45 * uMoon.w);          // none in front of the moon, fewer in its light
+  float tw = aInfo.z < 0.0 ? 1.0 : 1.0 + (0.08 + 0.40 * (1.0 - air)) * sin(uTime * (4.0 + 9.0 * aInfo.z) + aInfo.z * 40.0);
+  float k = clamp((aInfo.y + 0.3) / 2.0, 0.0, 1.0);             // blue-white through yellow to orange
+  vec3 c = k < 0.3 ? mix(vec3(0.68, 0.79, 1.0), vec3(1.0), k / 0.3) : mix(vec3(1.0), vec3(1.0, 0.66, 0.38), (k - 0.3) / 0.7);
+  vCol = c * min(pow(flux, 0.56) * 5.5, 16.0) * tw * vis;
+  gl_PointSize = clamp(1.5 + 2.5 * pow(flux, 0.40), 1.8, aInfo.z < 0.0 ? 9.0 : 6.5) * uStarPx;
+  vec4 p = projectionMatrix * viewMatrix * vec4(d, 0.0);
+  gl_Position = vis > 0.002 ? vec4(p.xy, p.w * 0.99995, p.w) : vec4(2.0, 2.0, 2.0, 1.0);
+}
+`;
+export const STAR_FS = /* glsl */ `
+varying vec3 vCol;
+void main() {
+  vec2 q = gl_PointCoord - 0.5;
+  float r2 = dot(q, q) * 4.0;
+  gl_FragColor = vec4(vCol * exp(-r2 * 3.2) * smoothstep(1.0, 0.55, r2), 1.0);      // round, however bright
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
+// ───────────── shooting stars: a streak between two directions in the sky, bright at the head ─────────────
+export const METEOR_VS = COMMON + /* glsl */ `
+uniform vec3 uHead, uTail;
+uniform vec2 uRes;
+uniform float uI, uW;
+varying vec2 vQ;
+varying float vVis;
+void main() {
+  mat4 pv = projectionMatrix * viewMatrix;
+  vec4 a = pv * vec4(uTail, 0.0), b = pv * vec4(uHead, 0.0);
+  vec4 p = mix(a, b, position.x);
+  vec2 dir = normalize((b.xy / max(b.w, 1e-4) - a.xy / max(a.w, 1e-4)) * uRes + vec2(1e-4, 0.0));
+  p.xy += vec2(-dir.y, dir.x) * position.y * uW / uRes * 2.0 * p.w;
+  float t = (CLB + 300.0 - cameraPosition.y) / (max(uHead.y, 0.0) + 0.05);
+  float cov = mix(0.64, 0.30, uCloud);
+  float cl = smoothstep(cov - 0.02, cov + 0.16, cloudField(cameraPosition.xz + uHead.xz * t, 0.25));
+  vVis = uI * (1.0 - cl) * (1.0 - uStorm) * smoothstep(0.0, 0.12, uHead.y);
+  vQ = position.xy;
+  gl_Position = (a.w > 0.0 && b.w > 0.0 && vVis > 0.002) ? vec4(p.xy, p.w * 0.99995, p.w) : vec4(2.0, 2.0, 2.0, 1.0);
+}
+`;
+export const METEOR_FS = /* glsl */ `
+uniform vec3 uCol;
+varying vec2 vQ;
+varying float vVis;
+void main() {
+  float side = exp(-vQ.y * vQ.y * 5.0), h = 1.0 - vQ.x;
+  float a = pow(vQ.x, 2.2) * side + 2.5 * exp(-h * h * 900.0) * side;
+  gl_FragColor = vec4(uCol * a * vVis, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
