@@ -278,7 +278,7 @@ const U = {
   uRock: { value: null }, uNormMap: { value: new THREE.Vector2(1, 0) }, uSnowAdd: { value: 0 }, uBlow: { value: 0 },
   uCloudQ: { value: 0 }, uOrtho: { value: null }, uOrthoOn: { value: 0 },
   uAurora: { value: 0 }, uStarM: { value: new THREE.Matrix3() }, uPhobos: { value: new THREE.Vector4(0, -1, 0, 0) }, uDeimos: { value: new THREE.Vector4(0, -1, 0, 0) },
-  uEuropa: { value: new THREE.Vector4() }, uGanymede: { value: new THREE.Vector4() }, uSunI: { value: 3 }, uPlume: { value: [new THREE.Vector4(), new THREE.Vector4()] }, uPlumeR: { value: new THREE.Vector4() }, uNightGlow: { value: 0 }, uLavaM: { value: null }, uJupMap: { value: null }, uLamp: { value: new THREE.Vector4() }, uLampDir: { value: new THREE.Vector3(0, 0, 1) },
+  uEuropa: { value: new THREE.Vector4() }, uGanymede: { value: new THREE.Vector4() }, uSunI: { value: 3 }, uPlume: { value: [new THREE.Vector4(), new THREE.Vector4()] }, uPlumeR: { value: new THREE.Vector4() }, uNightGlow: { value: 0 }, uLavaM: { value: null }, uJupMap: { value: null }, uJupReal: { value: 0 }, uLamp: { value: new THREE.Vector4() }, uLampDir: { value: new THREE.Vector3(0, 0, 1) },
   uHutA: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] },      // huts as boxes, for their shadows: x, z, cos, sin
   uHutB: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] },      // half length, half depth, floor height, height
 };
@@ -681,12 +681,20 @@ function makeJupiterMap() {
   sc.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ vertexShader: SH.JUPMAP_VS, fragmentShader: SH.JUPMAP_FS, depthTest: false, depthWrite: false })));
   renderer.setRenderTarget(rt); renderer.render(sc, cam); renderer.setRenderTarget(null);
   U.uJupMap.value = rt.texture;
+  // then the real thing: Cassini's colour map of the whole planet, December 2000 (NASA/JPL/Space Science Institute, PIA07782)
+  fetch(WLD.dir + 'jupiter.jpg').then((r) => { if (!r.ok) throw new Error('jupiter.jpg'); return r.blob(); })
+    .then((b) => createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }))
+    .then((bm) => {
+      const t = new THREE.Texture(bm); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping;
+      t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.anisotropy = 8; t.needsUpdate = true;
+      U.uJupMap.value = t; U.uJupReal.value = 1;
+    }).catch(() => {});
 }
 function makeSky() {
   if (IO) makeJupiterMap();
   const m = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 4), new THREE.ShaderMaterial({
     vertexShader: SH.SKY_VS, fragmentShader: SH.SKY_FS, side: THREE.BackSide, depthWrite: false,
-    uniforms: pick('uSun', 'uSunCol', 'uTime', 'uFog', 'uStorm', 'uNoise', 'uCloud', 'uWind', 'uAurora', 'uPhobos', 'uDeimos', 'uEuropa', 'uGanymede', 'uSunI', 'uPlume', 'uPlumeR', 'uJupMap'),
+    uniforms: pick('uSun', 'uSunCol', 'uTime', 'uFog', 'uStorm', 'uNoise', 'uCloud', 'uWind', 'uAurora', 'uPhobos', 'uDeimos', 'uEuropa', 'uGanymede', 'uSunI', 'uPlume', 'uPlumeR', 'uJupMap', 'uJupReal'),
   }));
   m.frustumCulled = false; m.renderOrder = 10; scene.add(m);
 }
@@ -1096,6 +1104,15 @@ function galileans() {
       U.uPlume.value[i].set(x, -(dx * dx + dz * dz) / (2 * 1821600), z, h); U.uPlumeR.value.setComponent(i, w);
     }
   }
+}
+// Io: skip ahead to the afternoon, an hour before the sun reaches Jupiter's edge. It slides behind the planet about 10° up,
+// stays hidden for two hours while Jupiter's air glows round the rim, and sets while still behind it.
+function waitForEclipse() {
+  const w = ((lunarW() / DEG) % 360 + 360) % 360, start = WLD.lon - 18, end = WLD.lon + 2;
+  if (w >= start && w <= end) { toast(w < WLD.lon - 10 ? 'The sun is nearly at Jupiter: look west' : 'The sun is behind Jupiter now: look west', 4000); return; }
+  S.moonT += ((start - w + 360) % 360) / 360 * SYNODIC;
+  S.eclipseHint = true;
+  toast('Io afternoon. In about an hour the sun slides behind Jupiter: look west', 6000);
 }
 function jupiterCover() {
   if (!IO) return 0;
@@ -1548,11 +1565,51 @@ function makeClimber() {
 
 const anchors = [];
 let rope, anchorMesh, flagMesh;
+// The rope: a ribbon RN points long, at least a pixel and a half wide however far off, pulled taut from the anchor to your harness.
+// Taut, it lies over every bulge of the ground between (the upper convex hull of the slope) and hangs straight across hollows.
+const RN = 72, _rs = new Float32Array(RN), _rh = new Float32Array(RN), _hull = new Int16Array(RN);
+function makeRope() {
+  const g = new THREE.BufferGeometry(), pos = new Float32Array(RN * 6), oth = new Float32Array(RN * 6), side = new Float32Array(RN * 2), u = new Float32Array(RN * 2), idx = [];
+  for (let i = 0; i < RN; i++) { side[2 * i] = -1; side[2 * i + 1] = 1; if (i < RN - 1) { const a = 2 * i; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } }
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('aOther', new THREE.BufferAttribute(oth, 3));
+  g.setAttribute('aSide', new THREE.BufferAttribute(side, 1)); g.setAttribute('aU', new THREE.BufferAttribute(u, 1)); g.setIndex(idx);
+  const m = new THREE.Mesh(g, new THREE.ShaderMaterial({
+    vertexShader: SH.ROPE_VS, fragmentShader: SH.ROPE_FS, side: THREE.DoubleSide,
+    uniforms: { ...pick('uSun', 'uSunCol', 'uTime'), uRes: { value: new THREE.Vector2(1, 1) } },
+  }));
+  m.frustumCulled = false; m.visible = false; return m;
+}
+function updateRope(a, p) {
+  const ax = a.x, ay = a.y + 0.3, az = a.z, bx = p.x, by = p.y + 1.0, bz = p.z, L = Math.hypot(bx - ax, bz - az);
+  for (let i = 0; i < RN; i++) {
+    const t = i / (RN - 1); _rs[i] = t * L;
+    _rh[i] = i === 0 ? ay : i === RN - 1 ? by : hAt(ax + (bx - ax) * t, az + (bz - az) * t) + 0.06;
+  }
+  let n = 0;          // upper hull, left to right (Andrew's monotone chain)
+  for (let i = 0; i < RN; i++) {
+    while (n >= 2) { const o = _hull[n - 2], q = _hull[n - 1]; if ((_rs[q] - _rs[o]) * (_rh[i] - _rh[o]) - (_rh[q] - _rh[o]) * (_rs[i] - _rs[o]) >= 0) n--; else break; }
+    _hull[n++] = i;
+  }
+  const g = rope.geometry, P = g.attributes.position.array, O = g.attributes.aOther.array, Ua = g.attributes.aU.array;
+  let k = 0, along = 0, px = ax, py = ay, pz = az;
+  for (let i = 0; i < RN; i++) {
+    while (k < n - 2 && _hull[k + 1] < i) k++;
+    const i0 = _hull[k], i1 = _hull[Math.min(k + 1, n - 1)], f = i1 === i0 ? 0 : (i - i0) / (i1 - i0);
+    const t = i / (RN - 1), x = ax + (bx - ax) * t, z = az + (bz - az) * t, y = _rh[i0] + (_rh[i1] - _rh[i0]) * f;
+    along += Math.hypot(x - px, y - py, z - pz); px = x; py = y; pz = z;
+    for (let s = 0; s < 2; s++) { const j = (2 * i + s) * 3; P[j] = x; P[j + 1] = y; P[j + 2] = z; Ua[2 * i + s] = along; }
+  }
+  for (let i = 0; i < RN; i++) {          // each point's neighbour, for which way the ribbon runs on screen
+    const o = i < RN - 1 ? i + 1 : i - 1, sg = i < RN - 1 ? 0 : 1;
+    for (let s = 0; s < 2; s++) { const j = (2 * i + s) * 3, jo = (2 * o) * 3; O[j] = sg ? 2 * P[j] - P[jo] : P[jo]; O[j + 1] = sg ? 2 * P[j + 1] - P[jo + 1] : P[jo + 1]; O[j + 2] = sg ? 2 * P[j + 2] - P[jo + 2] : P[jo + 2]; }
+  }
+  g.attributes.position.needsUpdate = true; g.attributes.aOther.needsUpdate = true; g.attributes.aU.needsUpdate = true;
+  renderer.getDrawingBufferSize(rope.material.uniforms.uRes.value);
+}
 function makeProps(route) {
   anchorMesh = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.22), new THREE.MeshLambertMaterial({ color: 0xff7a1a, emissive: 0x331400 }), CFG.anchors + 4);
   anchorMesh.count = 0; anchorMesh.frustumCulled = false; scene.add(anchorMesh);
-  rope = new THREE.Line(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3)), new THREE.LineBasicMaterial({ color: 0x35e0c8 }));
-  rope.frustumCulled = false; rope.visible = false; scene.add(rope);
+  rope = makeRope(); scene.add(rope);
   // route poles in the Swiss alpine-route colours
   const pole = new THREE.CylinderGeometry(0.07, 0.07, 2.4, 6); pole.translate(0, 1.2, 0);
   flagMesh = new THREE.InstancedMesh(pole, new THREE.MeshLambertMaterial({ color: 0xffffff }), route.length);
@@ -1630,15 +1687,29 @@ function syncAnchors() {
   const m4 = new THREE.Matrix4(); anchors.forEach((p, i) => { m4.makeTranslation(p.x, p.y + 0.25, p.z); anchorMesh.setMatrixAt(i, m4); });
   anchorMesh.count = anchors.length; anchorMesh.instanceMatrix.needsUpdate = true;
 }
+// a trail post within reach (Mars, the Moon, Io: the posts are bolted to the rock), not already holding the rope
+function postNear() {
+  if (!OFF || !ROUTE) return null;
+  let best = null, bd = 2.2;
+  for (const q of ROUTE) { const d = Math.hypot(q.x - S.pos.x, q.z - S.pos.z); if (d < bd && Math.abs(q.y - S.pos.y) < 2.5 && !anchors.some((a) => a.post && Math.hypot(a.x - q.x, a.z - q.z) < 0.3)) { bd = d; best = q; } }
+  return best;
+}
 function placeAnchor(auto) {
   if (S.mode !== 'play' || S.fall || S.deep || S.tree) return;
   if (auto !== true && !S.rap) {             // standing at one of your own: take it with you instead
-    let bi = -1, bd = 2.5; anchors.forEach((q, i) => { const d = q.distanceTo(S.pos); if (d < bd) { bd = d; bi = i; } });
+    let bi = -1, bd = 2.5; anchors.forEach((q, i) => { const d = Math.hypot(q.x - S.pos.x, q.z - S.pos.z) + Math.abs(q.y - (q.post ? 0.9 : 0) - S.pos.y) * 0.5; if (d < bd) { bd = d; bi = i; } });
     if (bi >= 0) {
-      anchors.splice(bi, 1); S.anchorsLeft = Math.min(CFG.anchors, S.anchorsLeft + 1); S.anchorsBack++; if (S.day) S.day.back++;
+      const wasPost = anchors[bi].post; anchors.splice(bi, 1);
+      if (!wasPost) { S.anchorsLeft = Math.min(CFG.anchors, S.anchorsLeft + 1); S.anchorsBack++; if (S.day) S.day.back++; }
       S.respawn.copy(lastAnchor() || S.safe); syncAnchors(); sfx.clink();
-      toast(`Anchor recovered. ${S.anchorsLeft} in hand`); saveGame(); return;
+      toast(wasPost ? 'Rope untied from the post' : `Anchor recovered. ${S.anchorsLeft} in hand`); saveGame(); return;
     }
+  }
+  const post = postNear();
+  if (post) {          // off Earth the trail posts are bolted in: tie the rope to one and keep your anchors
+    const a = new THREE.Vector3(post.x, post.y + 0.9, post.z); a.t = S.t; a.post = true; anchors.push(a); if (anchors.length > CFG.anchors + 4) anchors.shift();
+    S.respawn.set(post.x, hAt(post.x, post.z), post.z); syncAnchors(); sfx.clink();
+    toast('Rope tied to the trail post. No anchor used'); if (!S.rap) saveGame(); return;
   }
   if (S.anchorsLeft <= 0) return toast(isTouch ? 'No anchors left. Take one back out (Anchor, beside it) or restock at a hut.' : 'No anchors left. Take one back out (E beside it) or restock at a hut.', 3600);
   S.anchorsUsed++; if (S.day) S.day.placed++;
@@ -1658,8 +1729,8 @@ function toggleRappel() {
   }
   if (!ok) return toast('Nothing steep enough to abseil here', 2200);
   const near = lastAnchor() && lastAnchor().distanceTo(p) < 4;
-  if (!near) { if (S.anchorsLeft <= 0) return toast('No anchors left to hang the rope from.', 2600); placeAnchor(true); }
-  S.rap = { dx, dz, steep: false, walk: 0, y0: p.y };
+  if (!near) { if (S.anchorsLeft <= 0 && !postNear()) return toast('No anchors left to hang the rope from.', 2600); placeAnchor(true); }
+  S.rap = { dx, dz, steep: false, walk: 0, y0: p.y, v: 0 };
   toast(isTouch ? 'On the rope. Push forward to brake, Rope to let go' : 'On the rope. W brakes, R lets go', 3200);
 }
 function toggleTree() {            // C: onto the trunk of the tree you are standing at, or let go of it
@@ -1779,7 +1850,7 @@ function bivouac() {
   showCard(`${hut.name} · 06:00`, `Day ${n} done`, text, `Start day ${n + 1}`);
   saveGame();
 }
-function showCard(sign, title, text, button) { $('sumSign').textContent = sign; $('sumH').textContent = title; $('sumP').textContent = text; $('again').textContent = button; $('summit').classList.add('on'); if (document.exitPointerLock) document.exitPointerLock(); }
+function showCard(sign, title, text, button, eclipse = false) { $('eclipse').hidden = !eclipse; $('sumSign').textContent = sign; $('sumH').textContent = title; $('sumP').textContent = text; $('again').textContent = button; $('summit').classList.add('on'); if (document.exitPointerLock) document.exitPointerLock(); }
 const fmtTime = (ms) => { const t = ms / 1000; return `${Math.floor(t / 60)} min ${Math.floor(t % 60)} s`; };
 
 function updatePlayer(dt) {
@@ -1847,18 +1918,23 @@ function updatePlayer(dt) {
   if (S.rap) {                     // on the rope: walk backwards down the fall line, braking with W
     const r = S.rap, sl = Math.atan(gl), steepHere = slopeDeg >= 30;
     let dx = r.dx, dz = r.dz;
-    if (steepHere && gl > 1e-4) { r.steep = true; dx = -g.x / gl; dz = -g.z / gl; r.dx = dx; r.dz = dz; }
+    if (steepHere && gl > 1e-4) { r.steep = true; const k = Math.min(1, dt * 3); dx = r.dx + (-g.x / gl - r.dx) * k; dz = r.dz + (-g.z / gl - r.dz) * k; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l; r.dx = dx; r.dz = dz; }          // swing round to the fall line, not snap
     const brake = keys.has('KeyW') || keys.has('ArrowUp') || touch.mz + pad.mz > 0.4;
     const side = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) + touch.mx + pad.mx;
-    S.moveKind = 'rappel'; S.moving = !brake; S.sprinting = false; S.deep = false;
-    if (!brake) {
-      const v = steepHere ? 5.5 : 3, hs = v * Math.cos(sl) * dt;
+    // the rope runs through your brake hand: you pick up speed gently and slow down harder than you speed up
+    const want = brake ? 0 : steepHere ? 4 : 2.2;
+    r.v = (r.v || 0) + clamp(want - (r.v || 0), -7 * dt, 2.2 * dt);
+    S.moveKind = 'rappel'; S.moving = r.v > 0.25; S.sprinting = false; S.deep = false;
+    const gnd0 = hAt(p.x, p.z), hang = p.y - gnd0;
+    if (r.v > 0.01) {
+      const hs = r.v * Math.cos(sl) * dt * (hang > 0.4 ? 0.2 : 1);          // hanging free below a lip: mostly lowered, only a little outwards
       p.x = clamp(p.x + dx * hs - dz * side * 1.5 * dt, 30, SIZE - 30); p.z = clamp(p.z + dz * hs + dx * side * 1.5 * dt, 30, SIZE - 30);
       if (!steepHere) r.walk += hs;
-      climber.phase += v * dt * 1.3;
+      climber.phase += r.v * dt * 1.3;
     }
-    p.y = hAt(p.x, p.z);
-    if (gl > 0.01) { let dh = Math.atan2(g.x, g.z) - S.heading; dh = Math.atan2(Math.sin(dh), Math.cos(dh)); S.heading += dh * Math.min(1, dt * 9); }
+    const gnd = hAt(p.x, p.z);
+    p.y = gnd >= p.y ? gnd : Math.max(gnd, p.y - Math.max(r.v, 0) * dt);          // over a step you are lowered at rope speed, not dropped
+    if (gl > 0.01) { let dh = Math.atan2(g.x, g.z) - S.heading; dh = Math.atan2(Math.sin(dh), Math.cos(dh)); S.heading += dh * Math.min(1, dt * 3.5); }
     S.stamina = Math.min(stMax(), S.stamina + 6 * dt);
     const a = lastAnchor(), drop = Math.round(r.y0 - p.y);
     if (waterLevelAt(p.x, p.z) - p.y > 0.5) { S.rap = null; toast('Off the rope at the water', 2000); }
@@ -2019,7 +2095,7 @@ function updatePlayer(dt) {
     if (q.hut && d < 30 && S.anchorsLeft < CFG.anchors) { S.anchorsLeft = CFG.anchors; S.respawn.copy(p); S.safe.copy(p); }
     if (q.summit && d < 14 && !S.summited) {
       S.summited = true; S.summitMs = S.playMs; S.respawn.copy(p);
-      if (IO) showCard(`Boösaule · ${Math.round(q.y).toLocaleString('en').replace(',', ' ')} m`, 'Summit', `You climbed the highest mountain on Io in ${fmtTime(S.summitMs)}: ${Math.round(q.y - POI[0].y).toLocaleString('en').replace(',', ' ')} m from base camp, ${Math.round(q.y / 1000)} km above the plains. Look west: Jupiter, which was hidden behind the mountain the whole way up, now stands clear of the horizon. Now get back down to the supply depot.`, 'Start down');
+      if (IO) showCard(`Boösaule · ${Math.round(q.y).toLocaleString('en').replace(',', ' ')} m`, 'Summit', `You climbed the highest mountain on Io in ${fmtTime(S.summitMs)}: ${Math.round(q.y - POI[0].y).toLocaleString('en').replace(',', ' ')} m from base camp, ${Math.round(q.y / 1000)} km above the plains. Look west: Jupiter, which was hidden behind the mountain the whole way up, now stands clear of the horizon. Every Io afternoon the sun sets behind it: stay, and watch it go.`, 'Start down', true);
       else if (MOON) showCard(`Hadley Delta · ${Math.round(q.y).toLocaleString('en').replace(',', ' ')} m`, 'Summit', `You climbed Hadley Delta in ${fmtTime(S.summitMs)}: ${Math.round(q.y - POI[0].y).toLocaleString('en').replace(',', ' ')} m up from Falcon's landing site. Below you Hadley Rille winds across the plain; over it stands Mons Hadley, and above everything hangs the Earth. Now get back down to the supply depot.`, 'Start down');
       else if (OFF) showCard(`Rim · ${Math.round(q.y).toLocaleString('en').replace(',', ' ')} m`, 'Top of the escarpment', `You climbed the Olympus Mons escarpment in ${fmtTime(S.summitMs)}: ${Math.round(q.y - POI[0].y).toLocaleString('en').replace(',', ' ')} m up from the plains. Behind you the volcano keeps rising, gently, for another 250 km to the caldera at 21 km. Now get back down to the supply depot before the night cold.`, 'Start down');
       else showCard('Gipfel · 4 476 m', 'Summit', `You stood on top of the Matterhorn after ${fmtTime(S.summitMs)}. That is half the climb: now get back down to the Hörnli hut before dark. The rope (${isTouch ? 'Rope button' : 'R'}) gets you down the steep steps.`, 'Start down');
@@ -2065,7 +2141,7 @@ function animateClimber(dt) {
   U.uCast.value[1].set(yeti.pos.x, yeti.pos.y, yeti.pos.z, yeti.placed && !yeti.stun ? 3.2 : 0);
   const a = S.mode === 'play' && roped();
   rope.visible = !!a;
-  if (a) { const r = rope.geometry.attributes.position; r.setXYZ(0, a.x, a.y + 0.3, a.z); r.setXYZ(1, p.x, p.y + 1.0, p.z); r.needsUpdate = true; }
+  if (a) updateRope(a, p);
 }
 
 // Keep a camera off the rock: on a wall a point can be well above the ground below it and still be inside the face,
@@ -3136,7 +3212,7 @@ function restoreGame(d) {
   S.snowAdd = clamp(+d.snowAdd || 0, 0, 1); S.verglas = clamp(+d.verglas || 0, 0, 1);
   S.fatigue = clamp(+d.fatigue || 0, 0, 65); S.health = clamp(+d.health || CFG.healthMax, 1, CFG.healthMax); S.stamina = clamp(+d.stamina || 0, 0, stMax());
   S.anchorsLeft = clamp(d.anchorsLeft | 0, 0, CFG.anchors);
-  anchors.length = 0; for (const a of d.anchors || []) { const v = new THREE.Vector3(a[0], a[1], a[2]); v.t = -99; anchors.push(v); } syncAnchors();
+  anchors.length = 0; for (const a of d.anchors || []) { const v = new THREE.Vector3(a[0], a[1], a[2]); v.t = -99; v.post = OFF && !!ROUTE && ROUTE.some((q) => Math.hypot(q.x - v.x, q.z - v.z) < 0.3); anchors.push(v); } syncAnchors();
   S.respawn.fromArray(d.respawn || [S.pos.x, S.pos.y, S.pos.z]); S.safe.fromArray(d.safe || d.respawn || [S.pos.x, S.pos.y, S.pos.z]);
   S.summited = !!d.summited; S.done = !!d.done; S.falls = d.falls | 0; S.anchorsUsed = d.anchorsUsed | 0; S.anchorsBack = d.anchorsBack | 0; S.nights = d.nights | 0; S.nightSeen = !!d.nightSeen; S.summitMs = +d.summitMs || 0; S.playMs = +d.playMs || 0;
   S.tools = !!d.tools; $('bAxe').classList.toggle('active', S.tools); S.upright = !!d.upright; $('bGait').classList.toggle('active', S.upright); S.lamp = !!d.lamp; $('bLamp').classList.toggle('active', S.lamp); S.moonT = +d.moon || 0; S.tumble = null; S.fp = !!d.fp;
@@ -3426,6 +3502,7 @@ function bindInput() {
   let savedReal = false; try { savedReal = localStorage.getItem('mh-real-fatigue') === '1'; } catch (e) { /* storage may be unavailable */ }
   setStaminaMode(savedReal, false);
   $('again').addEventListener('click', () => $('summit').classList.remove('on'));
+  $('eclipse').addEventListener('click', () => { $('summit').classList.remove('on'); waitForEclipse(); });
 }
 
 function startGame(saved) {

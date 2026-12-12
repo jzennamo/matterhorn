@@ -404,7 +404,8 @@ vec3 marsMoon(vec3 col, vec3 rd, vec4 m, float lumpy, float nightM) {
 // Jupiter from Io: 20° across, flattened, banded, turning once in ten hours, lit from where the sun really is.
 // a.xyz is its pole in the sky (Io's axis, so on Boösaule the bands stand nearly upright), a.w how far it has turned.
 #ifdef IO
-uniform sampler2D uJupMap;          // Jupiter's face, painted once when Io loads
+uniform sampler2D uJupMap;          // Jupiter's face: Cassini's global colour map (or, until it arrives, one painted when Io loads)
+uniform float uJupReal;             // 1 once the Cassini map is in
 uniform vec4 uEuropa, uGanymede;     // xyz towards each moon; |w| its size (+10 when it is nearer than Jupiter), negative in Jupiter's shadow
 uniform float uSunI;                 // the sun's strength out in space: it lights Jupiter, the moons and the plumes whether or not it is up here
 uniform vec4 uPlume[2];              // x, base height, z, height of each volcanic plume (metres, in the map's frame)
@@ -416,20 +417,29 @@ vec3 jupiterDisc(vec3 col, vec3 rd, vec4 m, vec4 a) {
   vec2 q = vec2(dot(rd, jx), dot(rd, jy) / 0.935) / m.w;
   float r = length(q);
   float behind = smoothstep(0.985, 0.999, dot(m.xyz, uSun));                  // the sun is behind it: its air lights up round the rim
-  vec3 halo = vec3(1.0, 0.85, 0.65) * behind * 0.9 * exp(-abs(r - 1.0) * (r > 1.0 ? 45.0 : 140.0));
+  // the ring of lit air: brightest where the sun is just behind the edge, fainter round the far side as the sun goes deeper
+  vec2 qs = vec2(dot(uSun, jx), dot(uSun, jy) / 0.935) / m.w;
+  float near = exp(-length(q / max(r, 1e-3) - qs) * 2.2);
+  vec3 halo = mix(vec3(1.0, 0.80, 0.55), vec3(1.0, 0.92, 0.80), near) * behind * (0.25 + 1.6 * near) * exp(-abs(r - 1.0) * (r > 1.0 ? 45.0 : 140.0));
   if (r > 1.0) return col + halo;
   float z = sqrt(1.0 - r * r);
   vec3 n = q.x * jx + q.y * jy - z * m.xyz;
   float sl = dot(n, a.xyz), lat = asin(clamp(sl, -1.0, 1.0)), Ld = lat * 57.2958;
   vec3 e = normalize(n - a.xyz * sl), e0 = normalize(-m.xyz + a.xyz * dot(m.xyz, a.xyz)), e1 = cross(a.xyz, e0);
   float lon0 = atan(dot(e, e1), dot(e, e0));
-  float lon = lon0 + a.w * (1.0 + 0.003 * sin(lat * 9.0));          // the bands slide past each other a little; the seam stays on the far side
-  vec3 c = texture2D(uJupMap, vec2(lon / 6.2831853, lat / 3.1415927 + 0.5)).rgb;
-  c = pow(c, vec3(1.45)) * 1.2;          // the map is painted soft: give it Jupiter's contrast and colour
+  float lon = lon0 - a.w * (1.0 + 0.003 * sin(lat * 9.0));          // east longitude of what faces us: it turns eastwards; the bands slide past each other a little
+  vec3 c;
+  if (uJupReal > 0.5) c = texture2D(uJupMap, vec2(-lon / 6.2831853, 0.5 - lat / 3.1415927)).rgb * 1.08;          // Cassini's map: west longitude to the right, north at the top
+  else c = pow(texture2D(uJupMap, vec2(lon / 6.2831853, lat / 3.1415927 + 0.5)).rgb, vec3(1.45)) * 1.2;          // the painted map is soft: give it Jupiter's contrast
   float ndl = dot(n, uSun);
   float lit = smoothstep(-0.10, 0.10, ndl) * pow(clamp(0.12 + 0.88 * max(ndl, 0.0), 0.0, 1.0), 0.8) * (0.55 + 0.45 * z);
   c = mix(c, c.g * vec3(0.72, 0.80, 0.95), pow(1.0 - z, 3.0) * 0.45);          // a blue haze at the limb
   vec3 jc = c * lit * uSunI * vec3(1.0, 0.985, 0.96) * 0.34;
+  // lightning in the night side's storms, as Juno saw it: a cell flickers now and then
+  vec2 lc = floor(vec2(lon * 40.0, Ld * 0.9));
+  float fl = fract(sin(dot(lc, vec2(12.9898, 78.233)) + floor(uTime * 4.0) * 0.618) * 43758.5);
+  float band = bump(abs(Ld), 18.0, 14.0) + 0.5 * bump(abs(Ld), 36.0, 8.0);
+  jc += vec3(0.75, 0.82, 1.0) * step(0.99985, fl) * band * (1.0 - smoothstep(0.0, 0.15, lit)) * 0.35 * z;
   return mix(col, jc, 1.0 - smoothstep(0.994, 1.0, r)) + halo;
 }
 // Europa (bright ice, crossed by brown cracks) and Ganymede (dark, with paler grooved lands), lit from where the sun is
@@ -1008,6 +1018,35 @@ void main() {
   vec2 wk = rel(lon, lat, 1.0 - radians(24.0), radians(-19.0)) / vec2(radians(16.0), radians(4.0));
   c = mix(c, c * vec3(1.08, 1.05, 1.0) + 0.06 * (fine - 0.5), (1.0 - smoothstep(0.6, 1.0, length(wk))) * 0.8);
   gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+}
+`;
+// The climbing rope: a ribbon turned to face you, never thinner than a pixel and a half, a red kernmantle with a twisted pattern.
+export const ROPE_VS = /* glsl */ `
+attribute vec3 aOther;
+attribute float aSide, aU;
+uniform vec2 uRes;
+varying float vSide, vU;
+void main() {
+  vec4 a = projectionMatrix * viewMatrix * vec4(position, 1.0), b = projectionMatrix * viewMatrix * vec4(aOther, 1.0);
+  vec2 sa = a.xy / max(a.w, 0.05), sb = b.xy / max(b.w, 0.05), asp = vec2(uRes.x / uRes.y, 1.0);
+  vec2 d = (sb - sa) * asp; d = length(d) > 1e-6 ? normalize(d) : vec2(1.0, 0.0);
+  float hw = max(0.0055 * projectionMatrix[1][1] / max(a.w, 0.05), 1.5 / uRes.y);          // 11 mm rope, or 1.5 px
+  a.xy += vec2(-d.y, d.x) / asp * hw * aSide * a.w;
+  vSide = aSide; vU = aU;
+  gl_Position = a;
+}
+`;
+export const ROPE_FS = /* glsl */ `
+uniform vec3 uSun, uSunCol;
+varying float vSide, vU;
+void main() {
+  float tw = fract(vU * 9.0 + vSide * 0.25);
+  vec3 c = mix(vec3(0.55, 0.06, 0.04), vec3(0.85, 0.75, 0.15), step(0.82, tw));          // red sheath, yellow tracer twisting along it
+  float round_ = 1.0 - 0.55 * vSide * vSide;
+  vec3 col = c * round_ * (0.06 + 0.32 * uSunCol * max(uSun.y + 0.25, 0.0));
+  gl_FragColor = vec4(col, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }
 `;
 export const STAR_VS = COMMON + /* glsl */ `

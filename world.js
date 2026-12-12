@@ -46,7 +46,7 @@ export const WORLDS = {
     lat: -9.905, lon: 88.83, body: 'Io', night: '−150 °C', pole: [268.06, 64.50],
     day: 1.769861, t0: 75, planet: { r: Math.asin(71492 / 421700), libL: [0.47, 1.769138], libB: [0, 1] },
     unit: 'm above datum',
-    credits: 'Stereo elevation model of Io (White, Schenk, Nimmo & Hoogenboom 2014, JGR Planets) and Voyager–Galileo SSI mosaics (NASA/JPL, USGS Astrogeology) · surface detail made up in the game',
+    credits: 'Stereo elevation model of Io (White, Schenk, Nimmo & Hoogenboom 2014, JGR Planets) and Voyager–Galileo SSI mosaics (NASA/JPL, USGS Astrogeology) · Jupiter: Cassini colour map PIA07782 (NASA/JPL/Space Science Institute) · surface detail made up in the game',
   },
 };
 
