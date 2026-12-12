@@ -6,7 +6,7 @@ import { buildClimber, buildYeti, buildHands, buildIbex, buildSheep, buildMarmot
 import { makePost } from './post.js';
 import { pad, pollPad, connectJoyCon, bluetoothOK, padConnected, padName, parseReport } from './pad.js';
 import { WLD, WID, WORLDS, goWorld } from './world.js';
-const MARS = !!WLD.mars, MOON = !!WLD.moon, OFF = MARS || MOON, GRAV = WLD.g;          // which world (OFF: anywhere but Earth, in a suit), and its gravity in Earth gravities
+const MARS = !!WLD.mars, MOON = !!WLD.moon, IO = !!WLD.io, AIRLESS = MOON || IO, OFF = MARS || AIRLESS, GRAV = WLD.g;          // which world (OFF: anywhere but Earth, in a suit), and its gravity in Earth gravities
 
 // ───────────────────────── tuning ─────────────────────────
 const CFG = {
@@ -228,7 +228,7 @@ async function loadData(progress) {
   // 2 m normals are a large texture: desktop only, and optional if it fails to load
   const hiNormals = isTouch ? null : fetch(WLD.dir + 'normal2m.jpg').then((r) => (r.ok ? r.blob() : null)).then((b) => b && createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })).catch(() => null);
   const detP = isTouch ? null : decodePNG(WLD.dir + 'detail8.png').catch(() => null);     // optional: 2 m height detail
-  const farP = Promise.all([fetch(WLD.dir + 'far.json').then((r) => r.json()), decodePNG(WLD.dir + 'far16.png'), OFF ? fetchBitmap(WLD.dir + 'farcol.jpg').catch(() => null) : null]).then(([m, hp, col]) => ({ m, hp, col })).catch(() => null);   // optional: the mountains beyond the square
+  const farP = Promise.all([fetch(WLD.dir + 'far.json').then((r) => r.json()), decodePNG(WLD.dir + 'far16.png'), OFF ? fetchBitmap(WLD.dir + 'farcol.jpg').catch(() => null) : null, IO ? fetchBitmap(WLD.dir + 'lava.png').catch(() => null) : null]).then(([m, hp, col, lava]) => ({ m, hp, col, lava })).catch(() => null);   // optional: the mountains beyond the square
   const [m, hp, mp] = await Promise.all([fetch(WLD.dir + 'meta.json').then((r) => r.json()), decodePNG(WLD.dir + 'height16.png'), decodePNG(WLD.dir + 'maps.png')]);
   normBitmap = await hiNormals;
   farData = await farP;
@@ -277,7 +277,8 @@ const U = {
   uRelief: { value: null }, uRelC: { value: new THREE.Vector3() }, uRelF: { value: new THREE.Vector3(15, 23, 1) },      // rock relief: amount map; fine mesh centre (x, z, on); fade distances and map scale
   uRock: { value: null }, uNormMap: { value: new THREE.Vector2(1, 0) }, uSnowAdd: { value: 0 }, uBlow: { value: 0 },
   uCloudQ: { value: 0 }, uOrtho: { value: null }, uOrthoOn: { value: 0 },
-  uAurora: { value: 0 }, uStarM: { value: new THREE.Matrix3() }, uPhobos: { value: new THREE.Vector4(0, -1, 0, 0) }, uDeimos: { value: new THREE.Vector4(0, -1, 0, 0) }, uLamp: { value: new THREE.Vector4() }, uLampDir: { value: new THREE.Vector3(0, 0, 1) },
+  uAurora: { value: 0 }, uStarM: { value: new THREE.Matrix3() }, uPhobos: { value: new THREE.Vector4(0, -1, 0, 0) }, uDeimos: { value: new THREE.Vector4(0, -1, 0, 0) },
+  uEuropa: { value: new THREE.Vector4() }, uGanymede: { value: new THREE.Vector4() }, uSunI: { value: 3 }, uPlume: { value: [new THREE.Vector4(), new THREE.Vector4()] }, uPlumeR: { value: new THREE.Vector4() }, uNightGlow: { value: 0 }, uLavaM: { value: null }, uJupMap: { value: null }, uLamp: { value: new THREE.Vector4() }, uLampDir: { value: new THREE.Vector3(0, 0, 1) },
   uHutA: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] },      // huts as boxes, for their shadows: x, z, cos, sin
   uHutB: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] },      // half length, half depth, floor height, height
 };
@@ -497,13 +498,17 @@ function makeFar() {
   for (let j = 0; j < c - 1; j++) for (let i = 0; i < c - 1; i++) { const a = j * c + i, b = a + 1, e = a + c, f = e + 1; idx[q++] = a; idx[q++] = e; idx[q++] = b; idx[q++] = b; idx[q++] = e; idx[q++] = f; }
   const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setIndex(new THREE.BufferAttribute(idx, 1));
   let fc = null;
+  {          // Io: where the lava is, on the far plains (black everywhere else)
+    const lt = farData.lava ? new THREE.Texture(farData.lava) : new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+    lt.flipY = false; lt.minFilter = lt.magFilter = THREE.LinearFilter; lt.generateMipmaps = false; lt.needsUpdate = true; U.uLavaM.value = lt;
+  }
   if (OFF) {          // the Viking colour mosaic, for the plains and the volcano beyond the map
     fc = farData.col ? new THREE.Texture(farData.col) : new THREE.DataTexture(new Uint8Array([180, 120, 80, 255]), 1, 1);
     fc.flipY = false; fc.colorSpace = THREE.SRGBColorSpace; fc.minFilter = farData.col ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter; fc.generateMipmaps = !!farData.col; fc.needsUpdate = true;
   }
   const mat = new THREE.ShaderMaterial({
     vertexShader: HP + SH2.FAR_VS, fragmentShader: HP + SH2.FAR_FS,
-    uniforms: { ...pick('uSun', 'uSunCol', 'uTime', 'uFog', 'uStorm', 'uNoise', 'uSnowAdd'), uFarH: { value: hT }, uFarN: { value: nT }, uFarP: { value: new THREE.Vector4(m.x0, m.cell, n, SIZE) }, ...(OFF ? { uFarC: { value: fc } } : {}) },
+    uniforms: { ...pick('uSun', 'uSunCol', 'uTime', 'uFog', 'uStorm', 'uNoise', 'uSnowAdd', 'uLavaM', 'uNightGlow'), uFarH: { value: hT }, uFarN: { value: nT }, uFarP: { value: new THREE.Vector4(m.x0, m.cell, n, SIZE) }, ...(OFF ? { uFarC: { value: fc } } : {}) },
   });
   const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; mesh.renderOrder = -1; scene.add(mesh);
   camera.far = Math.max(110000, -m.x0 * 1.6); camera.updateProjectionMatrix();
@@ -668,10 +673,20 @@ function sunVisible(x, y, z) {   // CPU check, used to light the climber
 }
 
 // ───────────────────────── sky, trees, snow ─────────────────────────
+// Jupiter's face, painted on the graphics card once, into a map the sky shader wraps round the planet
+function makeJupiterMap() {
+  const rt = new THREE.WebGLRenderTarget(2048, 1024, { minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true, wrapS: THREE.RepeatWrapping, depthBuffer: false });
+  rt.texture.wrapS = THREE.RepeatWrapping; rt.texture.anisotropy = 8;
+  const sc = new THREE.Scene(), cam = new THREE.Camera();
+  sc.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ vertexShader: SH.JUPMAP_VS, fragmentShader: SH.JUPMAP_FS, depthTest: false, depthWrite: false })));
+  renderer.setRenderTarget(rt); renderer.render(sc, cam); renderer.setRenderTarget(null);
+  U.uJupMap.value = rt.texture;
+}
 function makeSky() {
+  if (IO) makeJupiterMap();
   const m = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 4), new THREE.ShaderMaterial({
     vertexShader: SH.SKY_VS, fragmentShader: SH.SKY_FS, side: THREE.BackSide, depthWrite: false,
-    uniforms: pick('uSun', 'uSunCol', 'uTime', 'uFog', 'uStorm', 'uNoise', 'uCloud', 'uWind', 'uAurora', 'uPhobos', 'uDeimos'),
+    uniforms: pick('uSun', 'uSunCol', 'uTime', 'uFog', 'uStorm', 'uNoise', 'uCloud', 'uWind', 'uAurora', 'uPhobos', 'uDeimos', 'uEuropa', 'uGanymede', 'uSunI', 'uPlume', 'uPlumeR', 'uJupMap'),
   }));
   m.frustumCulled = false; m.renderOrder = 10; scene.add(m);
 }
@@ -895,7 +910,7 @@ function makeStars() {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('aInfo', new THREE.BufferAttribute(inf, 3));
     const mat = new THREE.ShaderMaterial({ vertexShader: SH.STAR_VS, fragmentShader: SH.STAR_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-      uniforms: { ...pick('uSun', 'uSunCol', 'uTime', 'uFog', 'uStorm', 'uNoise'), uStarPx: { value: 1 } } });
+      uniforms: { ...pick('uSun', 'uSunCol', 'uTime', 'uFog', 'uStorm', 'uNoise', 'uPhobos'), uStarPx: { value: 1 } } });
     starPts = new THREE.Points(geo, mat); starPts.frustumCulled = false; starPts.renderOrder = 11; scene.add(starPts);
     applyGfx();
   }).catch(() => {});
@@ -908,22 +923,25 @@ const WORLD_POLE = (() => {          // Mars turns about a pole in Cygnus; the M
   return new THREE.Matrix3().set(X.x, X.y, X.z, Y.x, Y.y, Y.z, Z.x, Z.y, Z.z);
 })();
 const _hm = new THREE.Matrix3(), _mv = new THREE.Vector3(), _ms = new THREE.Vector3();
-// The Moon's day: the sun goes round once in 29.53 Earth days, about half a degree an hour. A new climb starts in the lunar morning, the sun 12° up, as Apollo 15 did.
-const SYNODIC = 29.530589, MOON_T0 = SYNODIC * (2 - 77 / 360);
+// The day on an airless world: on the Moon the sun goes round once in 29.53 Earth days, on Io once in 1.77 (42.5 hours, the time Io takes to go round Jupiter).
+// A new climb starts in the morning, the sun 12–15° up.
+const SYNODIC = WLD.day || 29.530589, MOON_T0 = SYNODIC * (2 - (WLD.t0 || 77) / 360);
 const lunarW = () => 2 * Math.PI * (S.moonT / SYNODIC % 1);          // the sun's hour angle, 0 at lunar noon
 function updateStars() {
-  const th = SUN_RA + (MOON ? lunarW() : (S.hour - 12) * 15 * DEG), st = Math.sin(th), ct = Math.cos(th), sp = Math.sin(LAT), cp = Math.cos(LAT);
+  const th = SUN_RA + (AIRLESS ? lunarW() : (S.hour - 12) * 15 * DEG), st = Math.sin(th), ct = Math.cos(th), sp = Math.sin(LAT), cp = Math.cos(LAT);
   U.uStarM.value.set(-st, 0, ct, cp * ct, sp, cp * st, sp * ct, -cp, sp * st);      // rows: east (+x), up (+y), south (+z)
   if (OFF) {
     _hm.copy(U.uStarM.value); U.uStarM.value.multiply(WORLD_POLE);
     // Phobos and Deimos: circles in Mars's equator, seen from a point on its surface, so Phobos rises in the west and crosses
     // the sky in about four hours while Deimos creeps from east to west over more than two sols. Drawn four times life size, as the Moon is.
-    if (!(S.moonT > 1)) S.moonT = MOON ? MOON_T0 : moonNow();
-    if (MOON) {          // Earth hangs almost still in the lunar sky, nodding a few degrees a month (libration); it shows the phase opposite the Moon's
-      const lo = (-WLD.lon + 6.3 * Math.sin(2 * Math.PI * S.moonT / 27.55)) * DEG, la = WLD.lat * DEG, lb = 6.7 * Math.sin(2 * Math.PI * S.moonT / 27.21 + 1) * DEG;
+    if (!(S.moonT > 1)) S.moonT = AIRLESS ? MOON_T0 : moonNow();
+    if (AIRLESS) {          // Earth hangs almost still in the lunar sky, nodding a few degrees a month (libration); it shows the phase opposite the Moon's
+      // (on Io the planet is Jupiter, held almost exactly still: Io's orbit is so nearly round that it nods only half a degree)
+      const P = WLD.planet, lo = (-WLD.lon + P.libL[0] * Math.sin(2 * Math.PI * S.moonT / P.libL[1])) * DEG, la = WLD.lat * DEG, lb = P.libB[0] * Math.sin(2 * Math.PI * S.moonT / P.libB[1] + 1) * DEG;
       const up = Math.cos(la) * Math.cos(lb) * Math.cos(lo) + Math.sin(la) * Math.sin(lb), east = Math.cos(lb) * Math.sin(lo), north = Math.sin(lb) * Math.cos(la) - Math.cos(lb) * Math.sin(la) * Math.cos(lo);
-      U.uPhobos.value.set(east, up, -north, 0).normalize(); U.uPhobos.value.w = 4 * 6371 / 384400;          // radius four times life size, as our Moon is drawn from Earth
-      U.uDeimos.value.set(0, -1, 0, 0);
+      U.uPhobos.value.set(east, up, -north, 0).normalize(); U.uPhobos.value.w = P.r;          // Earth four times life size, as our Moon is drawn from Earth; Jupiter as it is, 20° across
+      if (IO) { U.uDeimos.value.set(0, Math.sin(la), -Math.cos(la), 2 * Math.PI * ((S.moonT * 24 / 9.925) % 1)); galileans(); }          // Jupiter's pole (parallel to Io's), and how far it has turned
+      else U.uDeimos.value.set(0, -1, 0, 0);
     } else {
     const hrs = S.moonT * 24.66, O = [cp * ct, sp, cp * st];
     _ms.copy(U.uSun.value).applyMatrix3(_hm.clone().transpose());          // the sun, in Mars's own frame
@@ -1052,7 +1070,50 @@ async function padConnect(ev) {
 const ECL = 23.44 * DEG, SUN_LON = Math.atan2(Math.sin(SUN_RA) * Math.cos(ECL) + Math.tan(15 * DEG) * Math.sin(ECL), Math.cos(SUN_RA));
 const moon = { dir: new THREE.Vector3(0, -1, 0), elong: 0, lit: 0 };
 const moonNow = () => Date.now() / 86400000 - 10957.5;
+// How much of the sun is behind Jupiter (0 to 1), seen from Io: Jupiter is flattened, 6.5% shorter pole to pole
+const _jx = new THREE.Vector3(), _jy = new THREE.Vector3();
+// Europa and Ganymede, on their real orbits in the plane of Jupiter's equator, locked to Io in the Laplace resonance
+// (Io − 3 Europa + 2 Ganymede = 180°, so the three never line up on one side). Drawn two and a half times life size, so their phases read.
+const _e1 = new THREE.Vector3(), _e2 = new THREE.Vector3(), _gd = new THREE.Vector3(), _gr = new THREE.Vector3();
+function galileans() {
+  const J = U.uPhobos.value, P = U.uDeimos.value, Sn = U.uSun.value, aI = 421700, RJ = 71492;
+  _e1.set(-J.x, -J.y, -J.z); _e2.set(P.x, P.y, P.z).cross(_e1).normalize();          // from Jupiter out to Io, and the way Io is going
+  const lI = 2 * Math.PI * S.moonT / 1.769138;
+  for (const [u, a, per, ph, r] of [[U.uEuropa, 671034, 3.551181, 0, 1560.8], [U.uGanymede, 1070412, 7.154553, Math.PI / 2, 2634.1]]) {
+    const d = 2 * Math.PI * S.moonT / per + ph - lI;          // how far ahead of Io it is round Jupiter
+    _gr.copy(_e1).multiplyScalar(a * Math.cos(d)).addScaledVector(_e2, a * Math.sin(d));          // from Jupiter
+    _gd.copy(_gr).addScaledVector(_e1, -aI);          // from Io
+    const km = _gd.length(), al = _gr.dot(Sn), shadow = al < 0 && _gr.lengthSq() - al * al < RJ * RJ;
+    _gd.normalize();
+    const near = km < aI && _gd.dot(_e1) < 0;          // between Io and Jupiter: drawn over the planet
+    u.value.set(_gd.x, _gd.y, _gd.z, (shadow ? -1 : 1) * (2.5 * Math.asin(r / km) + (near ? 10 : 0)));
+  }
+  // Pelé's plume, 550 km east-south-east: its foot is 80 km below the horizon, its umbrella of sulfur gas and frost rises 330 km and spreads 600 km.
+  // Pillan's (as it was in 1997, 140 km high) only just shows its top, further east.
+  if (!U.uPlume.value[0].x) {
+    for (const [i, x, z, h, w] of [[0, 484156, 285619, 330000, 600000], [1, 838231, 75785, 140000, 200000]]) {
+      const dx = x - SIZE / 2, dz = z - SIZE / 2;
+      U.uPlume.value[i].set(x, -(dx * dx + dz * dz) / (2 * 1821600), z, h); U.uPlumeR.value.setComponent(i, w);
+    }
+  }
+}
+function jupiterCover() {
+  if (!IO) return 0;
+  const J = U.uPhobos.value, Sn = U.uSun.value, j = _mv.set(J.x, J.y, J.z);
+  if (j.dot(Sn) < 0.5) return 0;
+  _jy.set(0, 1, 0).addScaledVector(j, -j.y).normalize(); _jx.crossVectors(j, _jy);
+  const qx = Sn.dot(_jx) / J.w, qy = Sn.dot(_jy) / (J.w * 0.935), r = Math.hypot(qx, qy);
+  return 1 - sstep(1 - 0.006 / J.w, 1 + 0.006 / J.w, r);
+}
 function updateMoon(sunU, st, cloud) {
+  if (IO) {          // Jupiter-light: the planet's lit crescent or gibbous disc, low in the west, lights the ground faintly when the sun is down or behind it
+    const J = U.uPhobos.value, lit = (1 - (J.x * U.uSun.value.x + J.y * U.uSun.value.y + J.z * U.uSun.value.z)) / 2, up = sstep(-J.w, J.w, J.y);
+    const dark = Math.max(1 - sstep(-0.05, 0.02, sunU), jupiterCover()), I = 0.10 * lit * up * dark;
+    U.uNightGlow.value = dark;
+    moon.lit = 0; U.uMoon.value.set(J.x, Math.max(J.y, 0.03), J.z, 0).normalize(); U.uMoon.value.w = 0; U.uMoonCol.value.set(I, I * 0.93, I * 0.80);
+    U.uLight.value.copy(dark > 0.5 && up > 0 ? _mv.set(J.x, Math.max(J.y, 0.03), J.z).normalize() : U.uSun.value);
+    return;
+  }
   if (OFF) { moon.lit = 0; U.uMoon.value.set(0, -1, 0, 0); U.uMoonCol.value.set(0, 0, 0); U.uLight.value.copy(U.uSun.value); return; }          // Phobos and Deimos give no light to speak of
   if (!(S.moonT > 1)) S.moonT = moonNow();                              // a new climb: today's real moon
   const d = S.moonT, sin = Math.sin, cos = Math.cos;
@@ -1480,9 +1541,9 @@ const _q1 = new THREE.Quaternion(), _v3 = new THREE.Vector3();
 function makeClimber() {
   Object.assign(climber, buildClimber(OFF)); scene.add(climber.group);
   fpRig = buildHands(OFF);
-  if (MARS) fpRig.hemi.color.set(0xe2b48a); else if (MOON) fpRig.hemi.color.set(0x8a8784);
+  if (MARS) fpRig.hemi.color.set(0xe2b48a); else if (MOON) fpRig.hemi.color.set(0x8a8784); else if (IO) fpRig.hemi.color.set(0x9a8c5c);
   sunLight = new THREE.DirectionalLight(0xffffff, 1); scene.add(sunLight); scene.add(sunLight.target);
-  hemi = MOON ? new THREE.HemisphereLight(0x101012, 0x8a8580, 1) : MARS ? new THREE.HemisphereLight(0xe2b48a, 0x5a3a28, 1) : new THREE.HemisphereLight(0x9fc4ff, 0x4a4238, 1); scene.add(hemi);
+  hemi = IO ? new THREE.HemisphereLight(0x100f0c, 0x8f7f4a, 1) : MOON ? new THREE.HemisphereLight(0x101012, 0x8a8580, 1) : MARS ? new THREE.HemisphereLight(0xe2b48a, 0x5a3a28, 1) : new THREE.HemisphereLight(0x9fc4ff, 0x4a4238, 1); scene.add(hemi);
 }
 
 const anchors = [];
@@ -1532,7 +1593,7 @@ const S = {
   sunk: false, deep: false, under: false, rap: null,
   tools: false, lamp: false, warnLamp: false, upright: false, tumble: null, risk: 0, slips: 0, warnSlip: -99, slipT: 0, surf: '', grade: '', stance: false, falls: 0, anchorsUsed: 0, done: false, nights: 0, nightSeen: false, summitMs: 0,
   warnYetiTree: -99, tree: null, nearTree: null, treeT: 0, warnTree: -99, near: 0.3, downT: 0, warnDown: -99, faceIn: 0, faceHold: 0, faceYaw: 0, faceSign: 1, warnVI: -99, warnLoose: -99, warnIce: -99, warnNight: false,
-  wx: 'clear', wxTimer: 150, snowAdd: 0, w: MOON ? { cloud: 0, dim: 0, fog: Math.log(1e-9), ff: 1 / 11000, snow: 0, wind: 0 } : OFF ? { cloud: 0.06, dim: 0, fog: Math.log(4.5e-5), ff: 1 / 11000, snow: 0, wind: 0.2 } : { cloud: 0.12, dim: 0, fog: Math.log(1.1e-4), ff: 1 / 2500, snow: 0, wind: 0.2 },
+  wx: 'clear', wxTimer: 150, snowAdd: 0, w: AIRLESS ? { cloud: 0, dim: 0, fog: Math.log(1e-9), ff: 1 / 11000, snow: 0, wind: 0 } : OFF ? { cloud: 0.06, dim: 0, fog: Math.log(4.5e-5), ff: 1 / 11000, snow: 0, wind: 0.2 } : { cloud: 0.12, dim: 0, fog: Math.log(1.1e-4), ff: 1 / 2500, snow: 0, wind: 0.2 },
 };
 // Weather states. fog is ln(density at sea level), ff its falloff per metre: 'sea' is a cloud layer you can climb out of.
 const WX = {
@@ -1549,7 +1610,7 @@ if (MARS) Object.assign(WX, {          // dust instead of snow; water-ice fog ly
   sea:      { name: 'Plains fog', cloud: 0.10, dim: 0.03, fog: Math.log(0.8),    ff: 1 / 250,   snow: 0,    wind: 0.1,  msg: 'Water-ice fog is lying on the plains' },
   storm:    { name: 'Dust storm', cloud: 0.25, dim: 0.85, fog: Math.log(0.014),  ff: 1 / 11000, snow: 1,    wind: 1,    msg: 'A dust storm is rolling in' },
 });
-if (MOON) for (const k in WX) WX[k] = { name: 'Vacuum', cloud: 0, dim: 0, fog: Math.log(1e-9), ff: 1 / 11000, snow: 0, wind: 0, msg: 'There is no weather on the Moon' };          // no air: no weather, no haze
+if (AIRLESS) for (const k in WX) WX[k] = { name: 'Vacuum', cloud: 0, dim: 0, fog: Math.log(1e-9), ff: 1 / 11000, snow: 0, wind: 0, msg: `There is no weather on ${WLD.body}` };          // no air: no weather, no haze
 const WX_ORDER = ['clear', 'fair', 'overcast', 'sea', 'storm'];
 const WX_NEXT = { clear: ['fair', 'fair', 'sea'], fair: ['clear', 'clear', 'overcast'], overcast: ['fair', 'storm', 'storm'], sea: ['clear', 'fair'], storm: ['overcast', 'fair'] };
 function setWeather(k, manual, dur) { S.wx = k; S.wxTimer = dur || (manual ? 400 : 100 + Math.random() * 160); if (manual) S.wxQ.length = 0; wxFill(); toast(WX[k].msg); }
@@ -1958,7 +2019,8 @@ function updatePlayer(dt) {
     if (q.hut && d < 30 && S.anchorsLeft < CFG.anchors) { S.anchorsLeft = CFG.anchors; S.respawn.copy(p); S.safe.copy(p); }
     if (q.summit && d < 14 && !S.summited) {
       S.summited = true; S.summitMs = S.playMs; S.respawn.copy(p);
-      if (MOON) showCard(`Hadley Delta · ${Math.round(q.y).toLocaleString('en').replace(',', ' ')} m`, 'Summit', `You climbed Hadley Delta in ${fmtTime(S.summitMs)}: ${Math.round(q.y - POI[0].y).toLocaleString('en').replace(',', ' ')} m up from Falcon's landing site. Below you Hadley Rille winds across the plain; over it stands Mons Hadley, and above everything hangs the Earth. Now get back down to the supply depot.`, 'Start down');
+      if (IO) showCard(`Boösaule · ${Math.round(q.y).toLocaleString('en').replace(',', ' ')} m`, 'Summit', `You climbed the highest mountain on Io in ${fmtTime(S.summitMs)}: ${Math.round(q.y - POI[0].y).toLocaleString('en').replace(',', ' ')} m from base camp, ${Math.round(q.y / 1000)} km above the plains. Look west: Jupiter, which was hidden behind the mountain the whole way up, now stands clear of the horizon. Now get back down to the supply depot.`, 'Start down');
+      else if (MOON) showCard(`Hadley Delta · ${Math.round(q.y).toLocaleString('en').replace(',', ' ')} m`, 'Summit', `You climbed Hadley Delta in ${fmtTime(S.summitMs)}: ${Math.round(q.y - POI[0].y).toLocaleString('en').replace(',', ' ')} m up from Falcon's landing site. Below you Hadley Rille winds across the plain; over it stands Mons Hadley, and above everything hangs the Earth. Now get back down to the supply depot.`, 'Start down');
       else if (OFF) showCard(`Rim · ${Math.round(q.y).toLocaleString('en').replace(',', ' ')} m`, 'Top of the escarpment', `You climbed the Olympus Mons escarpment in ${fmtTime(S.summitMs)}: ${Math.round(q.y - POI[0].y).toLocaleString('en').replace(',', ' ')} m up from the plains. Behind you the volcano keeps rising, gently, for another 250 km to the caldera at 21 km. Now get back down to the supply depot before the night cold.`, 'Start down');
       else showCard('Gipfel · 4 476 m', 'Summit', `You stood on top of the Matterhorn after ${fmtTime(S.summitMs)}. That is half the climb: now get back down to the Hörnli hut before dark. The rope (${isTouch ? 'Rope button' : 'R'}) gets you down the steep steps.`, 'Start down');
     }
@@ -2018,6 +2080,13 @@ function keepOff(v, min) {
 function updateCamera(dt) {
   const p = S.pos;
   if (S.mode === 'title') {
+    if (IO) {          // off the summit, looking past it to the west, where Jupiter sits on the horizon
+      const P = meta.pois, a = S.orbit, rx = P.rim[0], rz = P.rim[1];
+      camera.position.set(rx + 5200 + Math.sin(a) * 1600, 17400 + Math.sin(a * 0.7) * 300, rz + 3800 + Math.cos(a) * 1200);
+      camera.position.y = Math.max(camera.position.y, hAt(camera.position.x, camera.position.z) + 200);
+      camera.lookAt(rx - 30000, 17400, rz - 400);
+      return;
+    }
     if (MOON) {          // over the plain beside Falcon, looking up at Hadley Delta with the Earth above
       const P = meta.pois, a = S.orbit, bx = P.base[0], bz = P.base[1];
       camera.position.set(bx - 1800 + Math.sin(a) * 1500, -1100 + Math.sin(a * 0.7) * 250, bz - 2600 + Math.cos(a) * 600);
@@ -2244,8 +2313,8 @@ function updateSky(dt) {
     if (S.mode === 'title') rate = 0;
     S.hour = (S.hour + rate * dt + 24) % 24; S.moonT += rate * dt / 24;
   }
-  if (MOON && !(S.moonT > 1)) S.moonT = MOON_T0;
-  const lat = (OFF ? WLD.lat : 45.98) * DEG, dec = (MOON ? 1.2 : 15) * DEG, w = MOON ? lunarW() : (S.hour - 12) * 15 * DEG;
+  if (AIRLESS && !(S.moonT > 1)) S.moonT = MOON_T0;
+  const lat = (OFF ? WLD.lat : 45.98) * DEG, dec = (MOON ? 1.2 : IO ? 0 : 15) * DEG, w = AIRLESS ? lunarW() : (S.hour - 12) * 15 * DEG;
   const e = -Math.cos(dec) * Math.sin(w), n = Math.cos(lat) * Math.sin(dec) - Math.sin(lat) * Math.cos(dec) * Math.cos(w), u = Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * Math.cos(dec) * Math.cos(w);
   U.uSun.value.set(e, u, -n).normalize();
   const W = S.w, T = WX[S.wx], kw = Math.min(1, dt * 0.22);
@@ -2255,13 +2324,13 @@ function updateSky(dt) {
   S.snowAdd = OFF ? 0 : clamp(S.snowAdd + dt * (W.snow > 0.6 ? 1 / 140 : -(0.3 + Math.max(0, u)) / 500), 0, 1);
   U.uSnowAdd.value = S.snowAdd;
   const st = W.dim, day = sstep(-0.06, 0.08, u), warm = Math.pow(sstep(0, 0.6, u), 0.8), I = 3.3 * day * (1 - 0.9 * st);
-  if (MOON) { const J = 3.6 * sstep(-0.012, 0.012, u); U.uSunCol.value.set(J, J * 0.985, J * 0.96); }          // no air at all: a white sun from the moment it clears the horizon
+  if (AIRLESS) { const J = (IO ? 3.0 * (1 - jupiterCover()) : 3.6) * sstep(-0.012, 0.012, u); U.uSunCol.value.set(J, J * 0.985, J * 0.96); }          // (on Io the sun is five times further off, but your eyes adjust; it goes out when it passes behind Jupiter)          // no air at all: a white sun from the moment it clears the horizon
   else if (OFF) U.uSunCol.value.set(I * 0.92, I * lerp(0.80, 0.88, warm), I * lerp(0.70, 0.80, warm));          // thin air: a whiter sun, even low down
   else U.uSunCol.value.set(I, I * lerp(0.36, 0.95, warm), I * lerp(0.12, 0.86, warm));
   U.uStorm.value = st;
   U.uFog.value.set(Math.exp(W.fog) * (1 + W.snow * (0.9 * S.gust + 0.3 * Math.sin(S.t * 0.23) * Math.sin(S.t * 0.071))), W.ff);      // in a storm the murk thickens with every gust
   U.uCloud.value = W.cloud;
-  S.shaft = MOON ? 0 : sstep(0.0, 0.14, u) * (1 - st) * (1 - 0.55 * W.cloud);          // shafts need air to show in
+  S.shaft = AIRLESS ? 0 : sstep(0.0, 0.14, u) * (1 - st) * (1 - 0.55 * W.cloud);          // shafts need air to show in
   updateStars(); updateMoon(u, st, W.cloud); updateWanderers(dt, u, st);
   // snowfall: the wind carries it, so its drift is summed here: a gust then bends the streaks instead of jumping the flakes
   const wg = W.wind + 0.6 * S.gust, ws = 2 + 13 * wg, SU = snowMat.uniforms;
@@ -2276,9 +2345,9 @@ function updateSky(dt) {
     const mc = U.uMoonCol.value;
     sunLight.position.copy(S.pos).addScaledVector(U.uLight.value, 50); sunLight.target.position.copy(S.pos);
     sunLight.color.setRGB(U.uSunCol.value.x + mc.x, U.uSunCol.value.y + mc.y, U.uSunCol.value.z + mc.z); sunLight.intensity = vis * 0.9;
-    hemi.intensity = MOON ? 0.05 + 0.25 * sstep(-0.01, 0.2, u) : 0.25 + 1.3 * day * (1 - 0.5 * st) + 0.3 * U.uMoon.value.w;          // the Moon: no sky light, only what bounces off the ground
+    hemi.intensity = AIRLESS ? 0.05 + 0.25 * sstep(-0.01, 0.2, u) : 0.25 + 1.3 * day * (1 - 0.5 * st) + 0.3 * U.uMoon.value.w;          // the Moon: no sky light, only what bounces off the ground
   }
-  if (MOON) wind.set(0); else wind.set(0.03 + 0.10 * (OFF ? 0.5 : sstep(2500, 4400, camera.position.y)) + 0.45 * Math.max(0, W.wind - 0.2) + 0.5 * S.gust);
+  if (AIRLESS) wind.set(0); else wind.set(0.03 + 0.10 * (OFF ? 0.5 : sstep(2500, 4400, camera.position.y)) + 0.45 * Math.max(0, W.wind - 0.2) + 0.5 * S.gust);
 }
 
 const wind = {
@@ -2734,6 +2803,7 @@ function gpsBase() {                                 // shaded relief with conto
     else {
       const snow = !OFF && h > 3050 && slope < 0.9;
       if (MOON) { if (slope > 0.6) { r = 150; g = 148; b = 144; } else { r = 205; g = 202; b = 196; } }
+      else if (IO) { if (slope > 0.6) { r = 176; g = 150; b = 98; } else { r = 226; g = 208; b = 142; } }
       else if (OFF) { if (slope > 0.85) { r = 170; g = 120; b = 92; } else { r = 226; g = 182; b = 140; } } else if (snow) { r = 244; g = 248; b = 252; } else if (slope > 0.85 || h > 2750) { r = 214; g = 206; b = 194; } else if (maps[k * 3 + 2] > 100) { r = 176; g = 207; b = 148; } else { r = 227; g = 231; b = 190; }
       const f = 0.5 + 0.62 * clamp((-sx * lx + ly - sz * lz) / Math.sqrt(1 + slope * slope), 0, 1); r *= f; g *= f; b *= f;
       const ci = OFF ? 100 : 50, c = Math.floor(h / ci), cr = Math.floor(H[k + step] / ci), cd = Math.floor(H[k + G * step] / ci);
@@ -2822,12 +2892,14 @@ function updateGPS() {
 // ───────────────────────── HUD ─────────────────────────
 const SIGN = { walk: ['Wanderweg', 'T1', 'walk'], scramble: ['Bergweg', 'T4 · hands on', 'scramble'], steep: ['Bergweg', 'T4 · on foot', 'scramble'], climb: ['Alpine Route', 'AD', 'climb'], fall: ['Falling', '!', 'climb'], swim: ['Swimming', '4 °C', 'climb'], sink: ['Sinking', '!', 'climb'], ice: ['Firn & ice', 'crampons', 'climb'], rappel: ['Abseil', '50 m rope', 'climb'], tree: ['Tree', '', 'scramble'] };
 if (MARS) Object.assign(SIGN, { walk: ['Open ground', 'easy', 'walk'], scramble: ['Talus', 'hands on', 'scramble'], steep: ['Talus', 'steep', 'scramble'], climb: ['Lava cliff', 'climb', 'climb'] });
+if (IO) Object.assign(SIGN, { walk: ['Sulfur crust', 'easy', 'walk'], scramble: ['Talus', 'hands on', 'scramble'], steep: ['Talus', 'steep', 'scramble'], climb: ['Rock face', 'climb', 'climb'] });
 if (MOON) Object.assign(SIGN, { walk: ['Regolith', 'easy', 'walk'], scramble: ['Talus', 'hands on', 'scramble'], steep: ['Talus', 'steep', 'scramble'], climb: ['Rock face', 'climb', 'climb'] });
 function flash(a) { const el = $('flash'); el.style.transition = 'none'; el.style.opacity = a; requestAnimationFrame(() => { el.style.transition = 'opacity 1.2s'; el.style.opacity = 0; }); }
 // where you are: Swiss grid on Earth, latitude and longitude on Mars
 function coordText(p) {
   if (OFF) {
     const g = meta.geo, lat = g.lat - ((p.z - SIZE / 2) / g.R) / DEG, lon = g.lon + ((p.x - SIZE / 2) / (g.R * Math.cos(lat * DEG))) / DEG;
+    if (WLD.west) return `${Math.abs(lat).toFixed(3)}° ${lat >= 0 ? 'N' : 'S'}  ${((360 - lon) % 360).toFixed(3)}° W`;          // Io's maps count longitude westwards
     return `${Math.abs(lat).toFixed(3)}° ${lat >= 0 ? 'N' : 'S'}  ${Math.abs(lon).toFixed(3)}° ${lon >= 0 ? 'E' : 'W'}`;
   }
   const f = (v) => v.toFixed(0).replace(/(\d{3})(\d{3})$/, ' $1 $2');
@@ -2839,6 +2911,7 @@ function placeName() {
   for (const q of POI) { const d = Math.hypot(q.x - p.x, q.z - p.z); if (d < q.r && d < bd) { bd = d; best = q.name; } }
   if (best) return best;
   if (S.mode === 'fly') return 'Drone view';
+  if (IO) { const sl = S.slopeDeg; return p.y > 16500 ? 'Boösaule summit' : sl > 32 ? 'South-east scarp' : p.y < 7000 ? 'Lower Boösaule' : 'Boösaule Montes'; }
   if (MOON) { const sl = S.slopeDeg; return p.y < -2010 ? 'Hadley Rille' : p.y < -1820 && sl < 10 ? 'Palus Putredinis' : p.y > 1300 ? 'Hadley Delta summit' : sl > 18 ? 'Hadley Delta' : 'Apennine bench'; }
   if (OFF) { const sl = S.slopeDeg; return sl > 48 ? 'Lava cliff' : p.y < -800 ? 'Amazonis plains' : p.y > 6250 ? 'Escarpment rim' : sl > 25 ? 'Escarpment face' : 'Lava bench'; }
   const sn = p.y > 3150, sl = S.slopeDeg;
@@ -2854,10 +2927,11 @@ function updateHUD() {
   $('place').textContent = placeName();
   $('coords').textContent = coordText(p);
   const hh = Math.floor(S.hour), mm = Math.floor((S.hour - hh) * 60);
-  if (MOON) {          // the Moon's day is a month long: give the sun's height, and which part of the lunar day it is
+  if (AIRLESS) {          // the Moon's day is a month long: give the sun's height, and which part of the lunar day it is
     const el = Math.asin(clamp(U.uSun.value.y, -1, 1)) / DEG, w = Math.atan2(Math.sin(lunarW()), Math.cos(lunarW()));
     $('clock').textContent = `Sun ${el < 0 ? '−' : ''}${Math.abs(Math.round(el))}°`;
-    $('wx').textContent = el < -1 ? 'Lunar night · earthlight' : w < -0.9 ? 'Lunar morning' : w > 0.9 ? 'Lunar afternoon' : 'Lunar noon';
+    const pre = IO ? 'Io' : 'Lunar';
+    $('wx').textContent = IO && el > -1 && jupiterCover() > 0.5 ? 'Eclipse · the sun is behind Jupiter' : el < -1 ? (IO ? 'Io night · Jupiter-light' : 'Lunar night · earthlight') : w < -0.9 ? `${pre} morning` : w > 0.9 ? `${pre} afternoon` : `${pre} noon`;
     $('fc').textContent = S.atHut && S.mode === 'play' && S.started ? lunarTime().replace(/^no weather, ever\. /, '') : '';
   } else {
   $('clock').textContent = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
@@ -3100,9 +3174,10 @@ function wxFill() {
 }
 const fmtHM = (h) => { h = ((h % 24) + 24) % 24; let hh = Math.floor(h), m = Math.round((h - hh) * 6) * 10; if (m === 60) { m = 0; hh = (hh + 1) % 24; } return `${String(hh).padStart(2, '0')}:${String(m).padStart(2, '0')}`; };
 const lunarTime = () => { const w = Math.atan2(Math.sin(lunarW()), Math.cos(lunarW())), d = (Math.PI / 2 - w) / (2 * Math.PI) * SYNODIC;
-  return d > 0 ? `no weather, ever. Sunset in ${Math.max(1, Math.round(d))} Earth days` : `no weather, ever. Sunrise in ${Math.round(d + SYNODIC * 0.5)} Earth days`; };
+  const f = (days) => (IO ? `${Math.max(1, Math.round(days * 24))} hours` : `${Math.max(1, Math.round(days))} Earth days`);
+  return d > 0 ? `no weather, ever. Sunset in ${f(d)}` : `no weather, ever. Sunrise in ${f(d + SYNODIC * 0.5)}`; };
 function forecast() {
-  if (MOON) return lunarTime();
+  if (AIRLESS) return lunarTime();
   wxFill();
   const hps = PREF.time / 3600 / wxSpeed();
   let h = S.hour + Math.max(0, S.wxTimer) * hps, s = `${WX[S.wx].name} until about ${fmtHM(h)}`;
@@ -3359,11 +3434,11 @@ function startGame(saved) {
   S.mode = 'play'; S.started = true; S.paused = false; S.playMs = 0; S.summited = false; S.done = false; S.falls = 0; S.slips = 0; S.upright = false; $('bGait').classList.remove('active'); S.lamp = false; S.warnLamp = false; $('bLamp').classList.remove('active'); S.moonT = 0; S.anchorsUsed = 0; S.anchorsBack = 0; S.nights = 0; S.nightSeen = false; S.fatigue = 0; S.fatWarn = 100; S.spentOut = false;
   S.wxQ.length = 0; wxFill(); S.verglas = 0; S.buzz = 0; S.atHut = true; S.saveT = 0;
   S.fp = !PREF.third;
-  if (saved) { restoreGame(saved); toast(MOON ? `Climb resumed: day ${S.day.n}` : `Climb resumed: day ${S.day.n}, ${fmtHM(S.hour)}`, 4200); return; }
+  if (saved) { restoreGame(saved); toast(AIRLESS ? `Climb resumed: day ${S.day.n}` : `Climb resumed: day ${S.day.n}, ${fmtHM(S.hour)}`, 4200); return; }
   const s = POI[0]; teleport([s.x + 8, s.z + 8], [POI[3].x, POI[3].z]);
   S.day = newDay(1); S.dayPrev.copy(S.pos);
   if (!OFF) yetiPlace(POI[1].x, POI[1].z, 200, 650);
-  toast(MOON ? 'Follow the orange and white marker poles from Hadley Base, past Falcon, up Hadley Delta to the summit' : OFF ? 'Follow the orange and white marker poles from base camp up the escarpment to the rim' : 'Follow the blue and white poles from the Hörnli hut to the summit', 5200);
+  toast(IO ? 'Follow the orange and white marker poles up the south-east face of Boösaule. Jupiter is hidden behind the mountain until you reach the top' : MOON ? 'Follow the orange and white marker poles from Hadley Base, past Falcon, up Hadley Delta to the summit' : OFF ? 'Follow the orange and white marker poles from base camp up the escarpment to the rim' : 'Follow the blue and white poles from the Hörnli hut to the summit', 5200);
   saveGame();
 }
 
@@ -3457,7 +3532,7 @@ function initWorldUI() {
   }
   if (!OFF) return;
   document.body.classList.add('suit');
-  $('bGps').textContent = 'Visor'; document.querySelector('#gps .gTop span').textContent = MOON ? 'Visor · LOLA' : 'Visor · MOLA';
+  $('bGps').textContent = 'Visor'; document.querySelector('#gps .gTop span').textContent = IO ? 'Visor · Galileo' : MOON ? 'Visor · LOLA' : 'Visor · MOLA';
   $('tEyebrow').textContent = WLD.eyebrow; $('tH1').textContent = WLD.h1; $('tLede').textContent = WLD.lede;
   $('tFacts').replaceChildren(...WLD.facts.map(([k, v]) => { const e = document.createElement('span'); e.append(`${k} `); const b = document.createElement('b'); b.textContent = v; e.append(b); return e; }));
   $('altUnit').textContent = WLD.unit; $('place').textContent = MOON ? 'Hadley Base' : 'Base camp'; $('coords').textContent = '';
@@ -3488,7 +3563,16 @@ async function boot() {
       TRAILS = t;
     }).catch(() => {});
     const P = meta.pois, solv = route.reduce((b, q) => (Math.abs(q.y - 4003) < Math.abs(b.y - 4003) ? q : b), route[0]);
-    if (MOON) {          // a base by Falcon on the plain, a depot on the lower slopes, a cache high up, and the top of Hadley Delta
+    if (IO) {          // a base camp on the lower south-east face, a depot and a cache on the way up, and the summit
+      const near = (h) => route.reduce((b, q) => (Math.abs(q.y - h) < Math.abs(b.y - h) ? q : b), route[0]);
+      const mid = near(9800), high = near(14300);
+      POI = [
+        { name: 'Base camp', x: P.base[0], z: P.base[1], r: 200, hut: true },
+        { name: 'Supply depot', x: mid.x, z: mid.z, r: 110, hut: true, tag: true },
+        { name: 'High cache', x: high.x, z: high.z, r: 60, hut: true },
+        { name: 'Boösaule', x: P.rim[0], z: P.rim[1], r: 60, summit: true, tag: true },
+      ];
+    } else if (MOON) {          // a base by Falcon on the plain, a depot on the lower slopes, a cache high up, and the top of Hadley Delta
       const near = (h) => route.reduce((b, q) => (Math.abs(q.y - h) < Math.abs(b.y - h) ? q : b), route[0]);
       const mid = near(-600), high = near(800);
       POI = [
@@ -3533,7 +3617,7 @@ async function boot() {
       shore.y = hAt(shore.x, shore.z); POI.push(shore); TP.push(shore);
     }
     if (MOON) POI.push({ name: 'Falcon · Apollo 15', x: P.lm[0], z: P.lm[1], y: hAt(P.lm[0], P.lm[1]), r: 45, tag: true });
-    route.forEach((q) => POI.push({ name: MOON ? 'Hadley Delta route' : OFF ? 'Escarpment route' : 'Hörnligrat', x: q.x, z: q.z, y: q.y, r: OFF ? 120 : 90 }));
+    route.forEach((q) => POI.push({ name: IO ? 'Boösaule route' : MOON ? 'Hadley Delta route' : OFF ? 'Escarpment route' : 'Hörnligrat', x: q.x, z: q.z, y: q.y, r: OFF ? 120 : 90 }));
     makeHuts(); if (MOON) makeRoverTracks();
     for (const q of huts) clearRelief(q.x, q.z, Math.max(q.hw, q.hd) + 5, Math.max(q.hw, q.hd) + 13);
     U.uRelief.value.needsUpdate = true;

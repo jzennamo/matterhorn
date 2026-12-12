@@ -31,8 +31,22 @@ export const WORLDS = {
     lede: 'Land where Apollo 15 did in 1971, beside Falcon on the Hadley plain, and climb Hadley Delta, 3.5 km above it, with Hadley Rille below and the Earth hanging overhead. One-sixth gravity, a black sky, no air, no weather, and a day that lasts a month. The ground is real Moon: elevation from the LRO laser altimeter and the Kaguya camera.',
     facts: [['Start', '−1 950 m'], ['Summit', '1 570 m'], ['Gravity', '0.17 g'], ['Day', '29.5 days']],
     lat: 26.13, lon: 3.63, body: 'the Moon', night: '−170 °C', pole: [270.0, 66.54],
+    day: 29.530589, t0: 77, planet: { r: 4 * 6371 / 384400, libL: [6.3, 27.55], libB: [6.7, 27.21] },          // Earth in the sky: its size, and the libration in longitude and latitude (degrees, days)
     unit: 'm above datum',
     credits: 'LOLA–Kaguya merged elevation SLDEM2015 (NASA GSFC, JAXA) and LRO WAC mosaic (NASA/ASU), via USGS Astrogeology · surface detail made up in the game',
+  },
+  io: {
+    id: 'io', dir: './worlds/io/', size: 24576, io: true, west: true,
+    g: 1.796 / 9.81,
+    title: 'Boösaule Montes · Io',
+    eyebrow: 'Boösaule Montes · Io · 9.9° S 271.2° W',
+    h1: 'Boösaule',
+    lede: 'Climb the highest mountain on Io, 17 km above the sulfur plains, up its steep south-east face. Jupiter never moves in Io\'s sky, and from here it sits on the western horizon, hidden behind the mountain until you reach the top. A day lasts 42 hours, the sun sets behind Jupiter, and the ground is real: heights from Voyager and Galileo stereo images.',
+    facts: [['Start', '5 670 m'], ['Summit', '17 020 m'], ['Gravity', '0.18 g'], ['Day', '42.5 hours']],
+    lat: -9.905, lon: 88.83, body: 'Io', night: '−150 °C', pole: [268.06, 64.50],
+    day: 1.769861, t0: 75, planet: { r: Math.asin(71492 / 421700), libL: [0.47, 1.769138], libB: [0, 1] },
+    unit: 'm above datum',
+    credits: 'Stereo elevation model of Io (White, Schenk, Nimmo & Hoogenboom 2014, JGR Planets) and Voyager–Galileo SSI mosaics (NASA/JPL, USGS Astrogeology) · surface detail made up in the game',
   },
 };
 
@@ -55,8 +69,10 @@ export const WORLD_GLSL = `
 #ifndef WORLD_SET
 #define WORLD_SET
 #define MAPSZ ${WLD.size.toFixed(1)}
-${WLD.mars || WLD.moon ? '#define OFFW 1' : ''}
+${WLD.mars || WLD.moon || WLD.io ? '#define OFFW 1' : ''}
 ${WLD.mars ? '#define MARS 1' : ''}
 ${WLD.moon ? '#define MOON 1' : ''}
+${WLD.io ? '#define IO 1' : ''}
+${WLD.moon || WLD.io ? '#define AIRLESS 1' : ''}
 #endif
 `;

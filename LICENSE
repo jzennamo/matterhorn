@@ -50,3 +50,11 @@ its own terms):
                         derived from the LRO WAC global mosaic, NASA/GSFC/
                         Arizona State University, via USGS Astrogeology
                         (https://astrogeology.usgs.gov)
+  worlds/io/height16.png, normal2m.jpg, detail8.png, maps.png, far16.png
+                        derived from the stereo topographic map of Io by
+                        White, Schenk, Nimmo & Hoogenboom (2014), J. Geophys.
+                        Res. Planets 119, doi:10.1002/2013JE004591
+  worlds/io/ortho4k.jpg, farcol.jpg, lava.png
+                        derived from the Io Voyager–Galileo SSI global mosaics
+                        (grey and false colour, 1 km), NASA/JPL, USGS
+                        Astrogeology (https://astrogeology.usgs.gov)

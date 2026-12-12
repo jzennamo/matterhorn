@@ -65,7 +65,7 @@ float cloudField(vec2 xz, float hf) {
 }
 #endif
 float cloudShadow(vec3 p) {
-#ifdef MOON
+#ifdef AIRLESS
   return 1.0;
 #endif
   if (uLight.y < 0.03) return 1.0;
@@ -99,7 +99,7 @@ float hutShadow(vec3 ro) {
 }
 
 vec3 skyBase(vec3 rd) {
-#ifdef MOON
+#ifdef AIRLESS
   // The Moon has no sky: this is only the light that reaches a surface from round about it, which is sunlit ground (and a little earthshine at night).
   // The sky itself is drawn black.
   float day = smoothstep(-0.02, 0.10, uSun.y) * (0.35 + 0.65 * smoothstep(0.0, 0.5, uSun.y));
@@ -359,7 +359,7 @@ void main() {
   vDir = position;
   vec4 mv = viewMatrix * vec4(position + cameraPosition, 1.0);
   gl_Position = projectionMatrix * mv;
-  gl_Position.z = gl_Position.w * 0.99999;
+  gl_Position.z = gl_Position.w;          // on the far plane itself: behind the plains a hundred kilometres off as well (depth test passes on equal)
 }
 `;
 
@@ -401,6 +401,87 @@ vec3 marsMoon(vec3 col, vec3 rd, vec4 m, float lumpy, float nightM) {
   vec3 mcol = vec3(0.50, 0.44, 0.38) * alb * lit * ecl * mix(0.20, 0.85, nightM) * (0.35 + 0.65 * smoothstep(-0.02, 0.2, rd.y));
   return mix(col, col * (1.0 - nightM * 0.95) + mcol, (1.0 - smoothstep(0.85, 1.0, r)) * (1.0 - uStorm));
 }
+// Jupiter from Io: 20° across, flattened, banded, turning once in ten hours, lit from where the sun really is.
+// a.xyz is its pole in the sky (Io's axis, so on Boösaule the bands stand nearly upright), a.w how far it has turned.
+#ifdef IO
+uniform sampler2D uJupMap;          // Jupiter's face, painted once when Io loads
+uniform vec4 uEuropa, uGanymede;     // xyz towards each moon; |w| its size (+10 when it is nearer than Jupiter), negative in Jupiter's shadow
+uniform float uSunI;                 // the sun's strength out in space: it lights Jupiter, the moons and the plumes whether or not it is up here
+uniform vec4 uPlume[2];              // x, base height, z, height of each volcanic plume (metres, in the map's frame)
+uniform vec4 uPlumeR;                // their canopy radii
+float bump(float L, float c, float w) { return 1.0 - smoothstep(w * 0.55, w, abs(L - c)); }
+vec3 jupiterDisc(vec3 col, vec3 rd, vec4 m, vec4 a) {
+  if (dot(rd, m.xyz) < 0.0) return col;
+  vec3 jy = normalize(a.xyz - m.xyz * dot(a.xyz, m.xyz)), jx = cross(m.xyz, jy);
+  vec2 q = vec2(dot(rd, jx), dot(rd, jy) / 0.935) / m.w;
+  float r = length(q);
+  float behind = smoothstep(0.985, 0.999, dot(m.xyz, uSun));                  // the sun is behind it: its air lights up round the rim
+  vec3 halo = vec3(1.0, 0.85, 0.65) * behind * 0.9 * exp(-abs(r - 1.0) * (r > 1.0 ? 45.0 : 140.0));
+  if (r > 1.0) return col + halo;
+  float z = sqrt(1.0 - r * r);
+  vec3 n = q.x * jx + q.y * jy - z * m.xyz;
+  float sl = dot(n, a.xyz), lat = asin(clamp(sl, -1.0, 1.0)), Ld = lat * 57.2958;
+  vec3 e = normalize(n - a.xyz * sl), e0 = normalize(-m.xyz + a.xyz * dot(m.xyz, a.xyz)), e1 = cross(a.xyz, e0);
+  float lon0 = atan(dot(e, e1), dot(e, e0));
+  float lon = lon0 + a.w * (1.0 + 0.003 * sin(lat * 9.0));          // the bands slide past each other a little; the seam stays on the far side
+  vec3 c = texture2D(uJupMap, vec2(lon / 6.2831853, lat / 3.1415927 + 0.5)).rgb;
+  c = pow(c, vec3(1.45)) * 1.2;          // the map is painted soft: give it Jupiter's contrast and colour
+  float ndl = dot(n, uSun);
+  float lit = smoothstep(-0.10, 0.10, ndl) * pow(clamp(0.12 + 0.88 * max(ndl, 0.0), 0.0, 1.0), 0.8) * (0.55 + 0.45 * z);
+  c = mix(c, c.g * vec3(0.72, 0.80, 0.95), pow(1.0 - z, 3.0) * 0.45);          // a blue haze at the limb
+  vec3 jc = c * lit * uSunI * vec3(1.0, 0.985, 0.96) * 0.34;
+  return mix(col, jc, 1.0 - smoothstep(0.994, 1.0, r)) + halo;
+}
+// Europa (bright ice, crossed by brown cracks) and Ganymede (dark, with paler grooved lands), lit from where the sun is
+vec3 galilean(vec3 col, vec3 rd, vec4 m, float kind) {
+  if (m.w == 0.0 || dot(rd, m.xyz) < 0.0) return col;
+  float rr = mod(abs(m.w), 10.0), ecl = m.w < 0.0 ? 0.0 : 1.0;
+  vec3 c3 = cross(rd, m.xyz); float ang = length(c3);
+  if (ang > rr * 1.6) return col;
+  vec3 my = normalize(vec3(0.0, 1.0, 0.0) - m.xyz * m.y), mx = cross(m.xyz, my);
+  vec2 q = vec2(dot(rd, mx), dot(rd, my)) / rr;
+  float r = length(q);
+  if (r >= 1.0) return col;
+  float z = sqrt(1.0 - r * r);
+  vec3 n = q.x * mx + q.y * my - z * m.xyz;
+  vec4 t = texture2D(uNoise, q * 0.35 + kind * 0.5), t2 = texture2D(uNoise, q * 1.1 + 0.2 + kind);
+  vec3 alb;
+  if (kind < 0.5) {
+    float lines = max(1.0 - smoothstep(0.0, 0.06, abs(sin(dot(q, vec2(5.0, 2.0)) + t.r * 4.0))), 1.0 - smoothstep(0.0, 0.05, abs(sin(dot(q, vec2(-2.0, 6.0)) + t2.g * 5.0))));
+    alb = mix(vec3(0.88, 0.84, 0.76), vec3(0.62, 0.45, 0.32), lines * 0.6) * (0.92 + 0.16 * t2.a);
+  } else {
+    alb = mix(vec3(0.34, 0.31, 0.27), vec3(0.62, 0.60, 0.56), smoothstep(0.45, 0.6, t.r * 0.7 + t2.a * 0.3)) * (0.9 + 0.2 * t.g);
+  }
+  float lit = smoothstep(-0.05, 0.1, dot(n, uSun)) * max(dot(n, uSun), 0.0) * (0.6 + 0.4 * z);
+  return mix(col, alb * lit * ecl * uSunI * 0.65, 1.0 - smoothstep(0.85, 1.0, r));
+}
+// A volcanic plume, far off: an umbrella of SO2 frost and dust thrown up to a hundred kilometres and falling back in a ring.
+// The ray meets a vertical sheet through the plume's axis; on that sheet the canopy is a dome, brightest along its rim and at its edges.
+vec3 plumes(vec3 col, vec3 rd) {
+  for (int i = 0; i < 2; i++) {
+    vec4 P = uPlume[i]; float Rm = i == 0 ? uPlumeR.x : uPlumeR.y, Hm = P.w;
+    if (Hm <= 0.0) continue;
+    vec3 base = P.xyz, toB = base - cameraPosition;
+    vec3 nrm = normalize(vec3(toB.x, 0.0, toB.z)); float den = dot(rd, nrm);
+    if (den < 0.02) continue;
+    vec3 H = cameraPosition + rd * (dot(toB, nrm) / den), sd = vec3(-nrm.z, 0.0, nrm.x);
+    float x = dot(H - base, sd) / Rm, y = (H.y - base.y) / Hm;
+    if (abs(x) > 1.2 || y < -0.05 || y > 1.3) continue;
+    vec4 nn = texture2D(uNoise, vec2(x * 1.7, y * 1.1) + float(i) * 0.37 + vec2(0.0, uTime * 0.0004)), nf = texture2D(uNoise, vec2(x * 6.0, y * 4.0) + float(i) * 0.71);
+    float env = 1.0 - x * x + (nn.r - 0.5) * 0.12;
+    float shell = exp(-pow((y - env) / (0.07 + 0.05 * nn.g), 2.0)) * smoothstep(1.08, 0.85, abs(x)) * (1.0 + 1.4 * smoothstep(0.55, 1.0, abs(x)));
+    float fill = 0.22 * smoothstep(0.0, 0.25, env - y) * step(abs(x), 1.0) * smoothstep(-0.05, 0.1, y);
+    float column = exp(-pow(x / 0.06, 2.0)) * smoothstep(1.05, 0.6, y) * 0.6;
+    float d = (shell + fill + column) * (0.55 + 0.9 * nf.r) * smoothstep(-0.05, 0.05, y);
+    float th = length(toB.xz) / 1821600.0;          // the plume stands on ground curved away by this angle
+    vec3 upP = vec3(0.0, cos(th), 0.0) + vec3(toB.x, 0.0, toB.z) / length(toB.xz) * sin(th);
+    float sunlit = smoothstep(-0.02, 0.02, dot(uSun, upP) + sqrt(2.0 * max(y * Hm, 0.0) / 1821600.0));          // high up it catches the sun after sunset at its foot
+    float ph = 0.35 + 1.6 * pow(max(dot(rd, uSun), 0.0), 6.0);                                          // fine dust shines brightest looking towards the sun
+    col += vec3(0.72, 0.84, 1.0) * d * sunlit * ph * uSunI * 0.045;
+  }
+  return col;
+}
+#endif
 // The Earth from the Moon: blue sea, brown and green land, white cloud and ice, lit by the sun from where it really is, with a thin blue rim of air.
 vec3 earthDisc(vec3 col, vec3 rd, vec4 m) {
   if (m.y < -0.02 || dot(rd, m.xyz) < 0.0) return col;
@@ -428,14 +509,16 @@ vec3 earthDisc(vec3 col, vec3 rd, vec4 m) {
 #endif
 void main() {
   vec3 rd = normalize(vDir);
-#ifdef MOON
+#ifdef AIRLESS
   vec3 col = vec3(0.0);
 #else
   vec3 col = skyBase(rd);
 #endif
   float cs = max(dot(rd, uSun), 0.0);
   // sun disc
-#ifdef MOON
+#ifdef IO
+  col += uSunCol * (14.0 * smoothstep(0.999995, 0.999998, cs) + 0.004 * pow(cs, 2000.0) + 0.0003 * pow(cs, 60.0));       // five times further off than from Earth: a brilliant point
+#elif defined(MOON)
   col += uSunCol * (8.0 * smoothstep(0.99985, 0.99995, cs) + 0.0025 * pow(cs, 400.0) + 0.0004 * pow(cs, 40.0));       // no air to spread it: a hard white disc and only the glare in your visor round it
 #elif defined(OFFW)
   col += uSunCol * 6.0 * smoothstep(0.99993, 0.99998, cs) * (1.0 - uStorm);       // two thirds the size it is from Earth
@@ -445,7 +528,7 @@ void main() {
   // the Milky Way, where it really is: a band along the galactic plane, brightest towards the centre in Sagittarius.
   // (The stars themselves are drawn as points from the Yale Bright Star Catalogue.)
   float night = 1.0 - smoothstep(-0.16, -0.03, uSun.y);
-#ifdef MOON
+#ifdef AIRLESS
   night = mix(0.25, 1.0, night);          // no air: the stars are out in the day too, if your eyes are shaded from the glare
 #endif
   if (night > 0.0 && rd.y > -0.02) {
@@ -475,7 +558,11 @@ void main() {
   // The moon: a ball lit by the sun from wherever the sun really is, so the phase and the tilt of the crescent come out by themselves.
   float mc = dot(rd, uMoon.xyz);
   float nightM = 1.0 - smoothstep(-0.10, 0.05, uSun.y);
+#ifdef IO
+  if (false) {          // (uMoon points at Jupiter here, for its light: no moon to draw)
+#else
   if (uMoon.y > -0.04) {
+#endif
     col += vec3(0.55, 0.66, 0.92) * uMoon.w * (0.07 * pow(max(mc, 0.0), 1800.0) + 0.012 * pow(max(mc, 0.0), 50.0)) * (1.0 - uStorm);      // its glow in the air
     if (mc > 0.9997) {
       vec3 pole = uStarM * vec3(0.0, 1.0, 0.0);
@@ -501,7 +588,14 @@ void main() {
       }
     }
   }
-#ifdef MOON
+#ifdef IO
+  if (abs(uEuropa.w) < 5.0) col = galilean(col, rd, uEuropa, 0.0);
+  if (abs(uGanymede.w) < 5.0) col = galilean(col, rd, uGanymede, 1.0);
+  col = jupiterDisc(col, rd, uPhobos, uDeimos);
+  if (abs(uEuropa.w) > 5.0) col = galilean(col, rd, uEuropa, 0.0);
+  if (abs(uGanymede.w) > 5.0) col = galilean(col, rd, uGanymede, 1.0);
+  col = plumes(col, rd);
+#elif defined(MOON)
   col = earthDisc(col, rd, uPhobos);
 #elif defined(OFFW)
   {
@@ -515,7 +609,7 @@ void main() {
   }
 #endif
   // clouds: a slab between 5300 and 6500 m, above every summit on the map
-#ifdef MOON
+#ifdef AIRLESS
   if (false) {
 #else
   if (rd.y > 0.012) {
@@ -842,10 +936,87 @@ void main() {
 `;
 
 // ───────────── stars: the Yale Bright Star Catalogue as points, placed for Zermatt's latitude and the hour ─────────────
+// Jupiter's face, painted once into a 2048 × 1024 map when Io loads: belts and zones pulled into long streaks by the jets,
+// eddies along their edges, festoons, white ovals, brown barges, mottled poles, and the Great Red Spot with its collar and wake.
+export const JUPMAP_VS = /* glsl */ `
+varying vec2 vUv;
+void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
+`;
+export const JUPMAP_FS = /* glsl */ `
+varying vec2 vUv;
+float h3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float n3(vec3 x) {
+  vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(h3(i), h3(i + vec3(1, 0, 0)), f.x), mix(h3(i + vec3(0, 1, 0)), h3(i + vec3(1, 1, 0)), f.x), f.y),
+             mix(mix(h3(i + vec3(0, 0, 1)), h3(i + vec3(1, 0, 1)), f.x), mix(h3(i + vec3(0, 1, 1)), h3(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+float fbm(vec3 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 6; i++) { s += a * n3(p); p = p * 2.03 + vec3(1.7, 9.2, 3.1); a *= 0.5; } return s / 0.984; }
+float bump(float L, float c, float w) { return 1.0 - smoothstep(w * 0.5, w, abs(L - c)); }
+vec2 rel(float lon, float lat, float lon0, float lat0) { return vec2((mod(lon - lon0 + 3.14159265, 6.2831853) - 3.14159265) * cos(lat), lat - lat0); }
+void main() {
+  float lon = vUv.x * 6.2831853, lat = (vUv.y - 0.5) * 3.1415927, Ld = degrees(lat);
+  vec3 sp = vec3(cos(lat) * cos(lon), cos(lat) * sin(lon), sin(lat));
+  // the Great Red Spot first: the clouds round it are dragged into its spin
+  vec2 g = rel(lon, lat, 1.0, radians(-22.0)) / vec2(radians(11.5), radians(5.2));
+  float gr = length(g), swirl = 2.4 * exp(-gr * gr * 0.6);
+  float ca = cos(swirl), sa = sin(swirl);
+  vec2 gs = mat2(ca, -sa, sa, ca) * g;
+  vec3 spw = gr < 2.5 ? normalize(sp + 0.08 * vec3(gs - g, 0.0).xzy * (1.0 - smoothstep(1.5, 2.5, gr))) : sp;
+  // streaks: noise stretched east–west, warped by more noise
+  vec3 p1 = spw * vec3(4.0, 4.0, 26.0);
+  vec3 wv = vec3(fbm(p1 + 1.3), fbm(p1 + 5.2), fbm(p1 + 9.7)) - 0.5;
+  float tex = fbm(p1 * 2.3 + wv * vec3(4.0, 4.0, 2.0));
+  vec3 wv2 = vec3(fbm(spw * vec3(12.0, 12.0, 60.0) + wv * 3.0), fbm(spw * vec3(12.0, 12.0, 60.0) + 4.4), 0.0) - 0.5;
+  float fine = fbm(spw * vec3(20.0, 20.0, 110.0) + wv2 * 5.0 + wv * 2.0);
+  float edge = 0.4 + bump(Ld, 7.0, 4.0) + bump(Ld, 18.0, 4.0) + bump(Ld, -7.0, 4.0) + bump(Ld, -20.0, 4.0) + 0.6 * bump(Ld, 25.0, 3.0) + 0.6 * bump(Ld, -27.0, 3.0);
+  float L = Ld + (tex - 0.5) * 4.5 * edge + (fine - 0.5) * 2.0;
+  // belts and zones
+  vec3 zone = vec3(0.86, 0.80, 0.66), eqz = vec3(0.88, 0.78, 0.58);
+  vec3 c = mix(zone, eqz, bump(L, 0.0, 7.5));
+  c = mix(c, vec3(0.47, 0.31, 0.20), bump(L, 12.5, 6.8));                     // north equatorial belt: the darkest, reddest
+  vec3 seb = mix(vec3(0.58, 0.41, 0.28), vec3(0.80, 0.70, 0.56), 0.55 * smoothstep(-2.0, 0.0, -abs(rel(lon, lat, 1.0, 0.0).x) / radians(14.0) + 1.0));   // pale where the Red Spot sits in it
+  c = mix(c, seb, bump(L, -13.5, 7.2) * 0.95);
+  c = mix(c, vec3(0.64, 0.50, 0.38), bump(L, 25.5, 3.6) * 0.85);              // north temperate belt
+  c = mix(c, vec3(0.62, 0.52, 0.42), bump(L, -29.0, 3.4) * 0.8);              // south temperate belt
+  c = mix(c, vec3(0.70, 0.60, 0.50), bump(L, 34.5, 2.6) * 0.6 + bump(L, -38.0, 2.6) * 0.55 + bump(L, 42.0, 2.0) * 0.45);
+  float pol = smoothstep(42.0, 62.0, abs(L));
+  float cells = fbm(sp * 34.0 + wv * 2.0);
+  c = mix(c, vec3(0.50, 0.47, 0.44) * (0.75 + 0.5 * cells), pol);             // the grey-brown polar hoods, full of small storms
+  c *= 0.86 + 0.28 * fine;                                                     // streaky texture everywhere
+  c *= 1.0 + 0.18 * (tex - 0.5) * edge;
+  // festoons: blue-grey plumes off the south edge of the north belt, slanting into the equatorial zone
+  float fe = smoothstep(0.58, 0.70, fbm(sp * vec3(7.0, 7.0, 3.0) + wv * 1.5)) * bump(Ld + (lon - floor(lon / 0.35) * 0.35) * 9.0 - 1.5, 5.5, 3.5);
+  c = mix(c, vec3(0.32, 0.36, 0.44), fe * 0.8);
+  // white ovals in the south temperate zone, and dark brown barges in the north belt
+  for (int k = 0; k < 7; k++) {
+    float fk = float(k);
+    vec2 o = rel(lon, lat, fk * 0.9 + 0.35 + 0.2 * sin(fk * 3.1), radians(-33.5 + 1.2 * sin(fk * 1.7))) / vec2(radians(2.6), radians(1.7));
+    float ro = length(o);
+    c = mix(c, vec3(0.62, 0.55, 0.47), (1.0 - smoothstep(1.0, 1.4, ro)) * smoothstep(0.7, 1.0, ro) * 0.6);
+    c = mix(c, vec3(0.97, 0.95, 0.90), (1.0 - smoothstep(0.55, 1.0, ro)));
+    vec2 bb = rel(lon, lat, fk * 0.85 + 2.4, radians(15.5 + 0.6 * sin(fk * 2.3))) / vec2(radians(3.2), radians(1.0));
+    c = mix(c, vec3(0.30, 0.17, 0.11), (1.0 - smoothstep(0.5, 1.0, length(bb))) * 0.75);
+  }
+  // the Great Red Spot: a pale collar, then spiralling bands of salmon and brick round a deeper core
+  float ga = atan(g.y, g.x);
+  float spiral = sin(ga * 2.0 + gr * 9.0 + (fbm(sp * 40.0) - 0.5) * 6.0);
+  vec3 grs = mix(vec3(0.72, 0.36, 0.24), vec3(0.86, 0.56, 0.40), 0.5 + 0.5 * spiral);
+  grs = mix(vec3(0.62, 0.30, 0.20), grs, smoothstep(0.0, 0.6, gr));
+  c = mix(c, vec3(0.93, 0.87, 0.75), (1.0 - smoothstep(1.15, 1.6, gr)) * smoothstep(0.85, 1.1, gr) * 0.85);
+  c = mix(c, grs, 1.0 - smoothstep(0.82, 1.0, gr));
+  // its turbulent wake, trailing west
+  vec2 wk = rel(lon, lat, 1.0 - radians(24.0), radians(-19.0)) / vec2(radians(16.0), radians(4.0));
+  c = mix(c, c * vec3(1.08, 1.05, 1.0) + 0.06 * (fine - 0.5), (1.0 - smoothstep(0.6, 1.0, length(wk))) * 0.8);
+  gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+}
+`;
 export const STAR_VS = COMMON + /* glsl */ `
 attribute vec3 aInfo;     // magnitude, colour index B-V, a random number (below zero: a planet or a satellite, which shines steadily)
 uniform float uStarPx;
 varying vec3 vCol;
+#ifdef IO
+uniform vec4 uPhobos;          // Jupiter: no stars through it
+#endif
 void main() {
   vec3 d = uStarM * position;
   float flux = pow(2.512, -aInfo.x);                            // Vega = 1
@@ -855,18 +1026,21 @@ void main() {
   float t = (CLB + 300.0 - cameraPosition.y) / (max(d.y, 0.0) + 0.05);
   float cov = mix(0.64, 0.30, uCloud);
   float cl = smoothstep(cov - 0.02, cov + 0.16, cloudField(cameraPosition.xz + d.xz * t, 0.25));
-#ifdef MOON
+#ifdef AIRLESS
   night = mix(0.30, 1.0, night); air = 1.0; cl = 0.0;          // no air: steady stars, day and night
 #endif
   float vis = night * (0.20 + 0.80 * air) * step(0.0, d.y) * (1.0 - cl) * (1.0 - uStorm);
   vis *= step(dot(d, uMoon.xyz), 0.99978) * (1.0 - 0.45 * uMoon.w);          // none in front of the moon, fewer in its light
+#ifdef IO
+  vis *= step(uPhobos.w * 1.01, length(cross(d, uPhobos.xyz))) + step(dot(d, uPhobos.xyz), 0.0);
+#endif
   float tw = aInfo.z < 0.0 ? 1.0 : 1.0 + (0.08 + 0.40 * (1.0 - air)) * sin(uTime * (4.0 + 9.0 * aInfo.z) + aInfo.z * 40.0);
   float k = clamp((aInfo.y + 0.3) / 2.0, 0.0, 1.0);             // blue-white through yellow to orange
   vec3 c = k < 0.3 ? mix(vec3(0.68, 0.79, 1.0), vec3(1.0), k / 0.3) : mix(vec3(1.0), vec3(1.0, 0.66, 0.38), (k - 0.3) / 0.7);
   vCol = c * min(pow(flux, 0.56) * 5.5, 16.0) * tw * vis;
   gl_PointSize = clamp(1.5 + 2.5 * pow(flux, 0.40), 1.8, aInfo.z < 0.0 ? 9.0 : 6.5) * uStarPx;
   vec4 p = projectionMatrix * viewMatrix * vec4(d, 0.0);
-  gl_Position = vis > 0.002 ? vec4(p.xy, p.w * 0.99995, p.w) : vec4(2.0, 2.0, 2.0, 1.0);
+  gl_Position = vis > 0.002 ? vec4(p.xy, p.w, p.w) : vec4(2.0, 2.0, 2.0, 1.0);          // on the far plane: never in front of distant ground
 }
 `;
 export const STAR_FS = /* glsl */ `

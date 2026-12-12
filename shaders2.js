@@ -112,7 +112,7 @@ void stamp(vec2 d, vec2 fw, float w, float kind, float snow, vec2 ts, float cotE
   fpOcc = max(fpOcc, pit * (1.0 + 1.3 * kind));
   float tread = (1.0 - kind) * smoothstep(0.30, 0.70, abs(fract(q.x / 0.026 + abs(q.y) * 9.0) - 0.5) * 2.0);          // the lugs of a boot sole
   alb *= 1.0 - pit * (0.07 + 0.10 * kind + 0.10 * tread * treadF);                                                                   // pressed snow is greyer
-#ifdef MOON
+#ifdef AIRLESS
   alb *= 1.0 - pit * 0.22;                                                                  // packed regolith: darker, and smooth where the sole pressed it
 #elif defined(OFFW)
   alb *= 1.0 - pit * 0.16;                                                                  // dust pressed down is darker: the bright film on top breaks
@@ -235,7 +235,10 @@ void main() {
   vec3 rockC = mix(vec3(0.135, 0.127, 0.122), vec3(0.39, 0.34, 0.285), smoothstep(0.30, 0.70, strata * 0.6 + n2.r * 0.4));
   rockC = mix(rockC, vec3(0.40, 0.25, 0.15), smoothstep(0.56, 0.78, n1.a) * 0.45);
 #ifdef OFFW
-#ifdef MOON
+#ifdef IO
+  rockC = mix(vec3(0.15, 0.12, 0.075), vec3(0.40, 0.33, 0.19), smoothstep(0.30, 0.70, strata * 0.6 + n2.r * 0.4));      // silicate crust under a sulfur stain
+  rockC = mix(rockC, vec3(0.46, 0.42, 0.30), smoothstep(0.60, 0.80, n1.a) * 0.35);
+#elif defined(MOON)
   rockC = mix(vec3(0.070, 0.068, 0.064), vec3(0.20, 0.192, 0.178), smoothstep(0.30, 0.70, strata * 0.6 + n2.r * 0.4));      // breccia and basalt, grey under grey dust
   rockC = mix(rockC, vec3(0.26, 0.25, 0.235), smoothstep(0.60, 0.80, n1.a) * 0.35);
 #else
@@ -265,7 +268,9 @@ void main() {
 
   vec3 screeC = mix(vec3(0.22, 0.205, 0.19), vec3(0.42, 0.39, 0.355), n3.r) * (0.80 + 0.4 * n4.r);
 #ifdef OFFW
-#ifdef MOON
+#ifdef IO
+  screeC = mix(vec3(0.30, 0.25, 0.13), vec3(0.48, 0.42, 0.22), n3.r) * (0.80 + 0.4 * n4.r);      // sulfur-dusted grit
+#elif defined(MOON)
   screeC = mix(vec3(0.090, 0.087, 0.082), vec3(0.165, 0.158, 0.146), n3.r) * (0.80 + 0.4 * n4.r);      // regolith: grey powder and glassy grit
 #else
   screeC = mix(vec3(0.20, 0.115, 0.070), vec3(0.36, 0.20, 0.108), n3.r) * (0.80 + 0.4 * n4.r);      // regolith: red dust and dark grit
@@ -331,7 +336,9 @@ void main() {
 #endif
     float al = max(dot(alb, vec3(0.30, 0.59, 0.11)), 0.004);
 #ifdef OFFW
-#ifdef MOON
+#ifdef IO
+    float meanL = mix(0.34, 0.28, rock);
+#elif defined(AIRLESS)
     float meanL = mix(0.22, 0.26, rock);
 #else
     float meanL = mix(0.19, 0.13, rock);
@@ -354,7 +361,7 @@ void main() {
   alb *= 1.0 - (0.10 * relF + 0.16 * relN) * smoothstep(0.06, 0.34, slopeR - slope) + 0.10 * relN * smoothstep(0.06, 0.30, slope - slopeR);      // riser faces are darker, broken rock; ledges carry pale dust
   slabV *= (1.0 - snow) * (1.0 - grass); jointV *= (1.0 - snow) * (1.0 - grass);
 #ifdef OFFW
-#ifdef MOON
+#ifdef AIRLESS
   alb = mix(alb, alb * 0.9, slabV * 0.5);
 #else
   alb = mix(alb, alb * vec3(0.86, 0.80, 0.78), slabV * 0.6);                             // slab: swept clean of dust, darker
@@ -733,6 +740,10 @@ uniform float uSnowAdd;
 #ifdef OFFW
 uniform sampler2D uFarC;        // Viking colour mosaic
 #endif
+#ifdef IO
+uniform sampler2D uLavaM;       // the darkest patera floors and lava fields in the Galileo mosaic, west and south-west of Boösaule
+uniform float uNightGlow;       // how dark it is here: lava that is a dull red in daylight blazes at night
+#endif
 varying vec3 vW;
 void main() {
   vec3 p = vW;
@@ -755,7 +766,7 @@ void main() {
 
 #ifdef OFFW
   vec3 vk = texture2D(uFarC, ((p.xz - uFarP.x) / uFarP.y + 0.5) / uFarP.z).rgb;
-#ifdef MOON
+#ifdef AIRLESS
   vec3 alb = pow(vk, vec3(2.2)) * 0.5 * (0.92 + 0.16 * n0.a);
   float snow = 0.0;
 #else
@@ -786,7 +797,21 @@ void main() {
   vec3 amb = (zen * (0.55 + 0.45 * N.y) + side * 0.38) * mix(0.40, 1.0, ao * ao);
   vec3 bounce = uSunCol * 0.045 * ao * smoothstep(-0.02, 0.2, uSun.y) * (1.0 - 0.5 * N.y);
   float shd = mix(1.0, smoothstep(0.25, 0.85, ao), 0.55 * (1.0 - smoothstep(0.15, 0.6, uSun.y)));   // deep valleys stay dim under a low sun
+#ifdef IO
+  // lava lakes and flows on the floors of the dark paterae: fresh, nearly black crust, broken by cracks that glow orange
+  float lm = texture2D(uLavaM, ((p.xz - uFarP.x) / uFarP.y + 0.5) / uFarP.z).r;
+  float glow = 0.0;
+  if (lm > 0.0) {
+    vec4 lf = texture2D(uNoise, p.xz / 2600.0 + 0.53), lg = texture2D(uNoise, p.xz / 420.0 + 0.2);
+    float crack = smoothstep(0.55, 0.85, lf.b * 0.55 + lg.r * 0.45);          // crust broken where it is still moving
+    glow = lm * (0.18 + 0.82 * crack) * (0.85 + 0.3 * sin(uTime * 0.5 + lg.a * 30.0));
+    alb *= 1.0 - 0.6 * lm;
+  }
+#endif
   vec3 col = alb * (uSunCol * dif * shd + amb + bounce + uMoonCol * max(dot(N, uMoon.xyz), 0.0));
+#ifdef IO
+  col += vec3(1.0, 0.32, 0.06) * glow * (0.04 + 0.96 * uNightGlow) * 2.2;
+#endif
   col = applyFog(col, cameraPosition, V, dist);
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
@@ -865,7 +890,9 @@ void main() {
   // smooth where the stone is rounded, flat on its broken faces (the cuts carry their own normal); only a trace of the mesh's own facets
   vec3 N = normalize(mix(normalize(vN), Nf, 0.18) + vec3(n.g - 0.5, 0.0, n.b - 0.5) * 0.45 + vec3(nf.g - 0.5, 0.0, nf.b - 0.5) * 0.9 * nearK);
 #ifdef OFFW
-#ifdef MOON
+#ifdef IO
+  vec3 own = mix(vec3(0.14, 0.115, 0.075), vec3(0.38, 0.32, 0.20), vInfo.x) * (0.72 + 0.36 * n.r + 0.28 * nf.a);      // blocks off the mountain, sulfur-stained
+#elif defined(MOON)
   vec3 own = mix(vec3(0.075, 0.073, 0.070), vec3(0.24, 0.23, 0.215), vInfo.x) * (0.72 + 0.36 * n.r + 0.28 * nf.a);      // breccia boulders, grey
 #else
   vec3 own = mix(vec3(0.10, 0.078, 0.064), vec3(0.24, 0.15, 0.10), vInfo.x) * (0.72 + 0.36 * n.r + 0.28 * nf.a);      // vesicular basalt, dusted red
@@ -944,7 +971,7 @@ void main() {
   float clear = (applyFog(vec3(1.0), cameraPosition, V, dist) - applyFog(vec3(0.0), cameraPosition, V, dist)).g;
   float a = max(thrown, ao) * vK * clear;
 #ifdef OFFW
-#ifdef MOON
+#ifdef AIRLESS
   vec3 m = mix(vec3(1.0), vec3(0.07), a);          // no sky: a shadow on the Moon is nearly black
 #else
   vec3 m = mix(vec3(1.0), vec3(0.40, 0.30, 0.24), a);          // what is left when the sun is taken away: skylight, which here is butterscotch
