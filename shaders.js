@@ -41,12 +41,12 @@ vec3 nightLight(vec3 p, vec3 N, float shd) {
 }
 
 // One cloud field for the sky and for the shadows the clouds throw on the ground.
-#ifdef MARS
+#ifdef OFFW
 const float CLB = 24000.0, CLT = 25500.0;       // thin water-ice clouds, far above the highest ground
 #else
 const float CLB = 5300.0, CLT = 6200.0;
 #endif
-#ifdef MARS
+#ifdef OFFW
 // Wisps and streaks in drifting patches: the octaves are turned against each other and warped, so the tile never lines up,
 // and a field of patches far larger than the map decides where there is any cloud at all.
 float cloudField(vec2 xz, float hf) {
@@ -65,10 +65,13 @@ float cloudField(vec2 xz, float hf) {
 }
 #endif
 float cloudShadow(vec3 p) {
+#ifdef MOON
+  return 1.0;
+#endif
   if (uLight.y < 0.03) return 1.0;
   vec2 q = p.xz + uLight.xz * ((CLB + 300.0 - p.y) / max(uLight.y, 0.12));
   float cov = mix(0.64, 0.30, uCloud);
-#ifdef MARS
+#ifdef OFFW
   return 1.0 - 0.12 * smoothstep(cov + 0.03, cov + 0.24, cloudField(q, 0.25)) * (1.0 - uStorm);
 #else
   return 1.0 - 0.62 * smoothstep(cov + 0.03, cov + 0.24, cloudField(q, 0.25)) * (1.0 - uStorm);
@@ -96,7 +99,13 @@ float hutShadow(vec3 ro) {
 }
 
 vec3 skyBase(vec3 rd) {
-#ifdef MARS
+#ifdef MOON
+  // The Moon has no sky: this is only the light that reaches a surface from round about it, which is sunlit ground (and a little earthshine at night).
+  // The sky itself is drawn black.
+  float day = smoothstep(-0.02, 0.10, uSun.y) * (0.35 + 0.65 * smoothstep(0.0, 0.5, uSun.y));
+  float side = 1.0 - smoothstep(0.0, 0.7, rd.y);
+  return vec3(0.034, 0.033, 0.031) * day * (0.12 + 0.88 * side) + vec3(0.0012, 0.0015, 0.0022);
+#elif defined(OFFW)
   // Mars: fine dust makes the day sky butterscotch; it scatters blue light forwards, so round a low sun the sky turns blue
   float day = smoothstep(-0.10, 0.20, uSun.y);
   float low = 1.0 - smoothstep(0.0, 0.35, uSun.y);
@@ -366,7 +375,7 @@ float cloudD(vec3 p) {
 }
 const float MOONR = 0.0210;        // the moon's radius in the sky, radians: four to five times life size so the phase reads
 float seaM(vec2 q, vec2 c, float r) { vec2 d = (q - c) / r; return 1.0 - smoothstep(0.35, 1.0, dot(d, d)); }
-#ifdef MARS
+#ifdef OFFW
 uniform vec4 uPhobos, uDeimos;          // xyz towards each moon, w its radius in the sky (radians)
 // A dark, lumpy moon lit by the sun from where the sun really is, so it shows its phase.
 vec3 marsMoon(vec3 col, vec3 rd, vec4 m, float lumpy, float nightM) {
@@ -392,13 +401,43 @@ vec3 marsMoon(vec3 col, vec3 rd, vec4 m, float lumpy, float nightM) {
   vec3 mcol = vec3(0.50, 0.44, 0.38) * alb * lit * ecl * mix(0.20, 0.85, nightM) * (0.35 + 0.65 * smoothstep(-0.02, 0.2, rd.y));
   return mix(col, col * (1.0 - nightM * 0.95) + mcol, (1.0 - smoothstep(0.85, 1.0, r)) * (1.0 - uStorm));
 }
+// The Earth from the Moon: blue sea, brown and green land, white cloud and ice, lit by the sun from where it really is, with a thin blue rim of air.
+vec3 earthDisc(vec3 col, vec3 rd, vec4 m) {
+  if (m.y < -0.02 || dot(rd, m.xyz) < 0.0) return col;
+  float ang = length(cross(rd, m.xyz));
+  if (ang > m.w * 1.2) return col;
+  vec3 pole = vec3(0.0, 1.0, 0.0);
+  vec3 my = normalize(pole - m.xyz * dot(pole, m.xyz)), mx = cross(m.xyz, my);
+  vec2 q = vec2(dot(rd, mx), dot(rd, my)) / m.w;
+  float r = length(q);
+  float glowA = smoothstep(1.12, 1.0, r) * step(1.0, r);
+  vec3 n = q.x * mx + q.y * my - sqrt(max(1.0 - r * r, 0.0)) * m.xyz;
+  float ndl = dot(n, uSun);
+  if (r >= 1.0) return col + vec3(0.10, 0.22, 0.55) * 0.25 * glowA * smoothstep(-0.2, 0.3, ndl);
+  float z = sqrt(1.0 - r * r);
+  vec2 sp = vec2(atan(q.x, z) + uTime * 0.00073, asin(clamp(q.y, -1.0, 1.0)));          // turning, slowly, once a day
+  float land = smoothstep(0.52, 0.60, texture2D(uNoise, sp * 0.21 + vec2(0.31, 0.12)).r * 0.7 + texture2D(uNoise, sp * 0.63 + 0.5).a * 0.3);
+  float cloud = smoothstep(0.45, 0.75, texture2D(uNoise, sp * vec2(0.42, 0.9) + vec2(uTime * 0.00002, 0.37)).r * 0.6 + texture2D(uNoise, sp * 1.7 + 0.2).a * 0.4);
+  float ice = smoothstep(0.80, 0.92, abs(q.y));
+  vec3 sea = vec3(0.02, 0.06, 0.20), ground = mix(vec3(0.20, 0.16, 0.08), vec3(0.06, 0.12, 0.04), texture2D(uNoise, sp * 0.9).r);
+  vec3 alb = mix(mix(sea, ground, land), vec3(0.80), max(cloud * 0.85, ice));
+  float lit = smoothstep(-0.06, 0.12, ndl) * (0.25 + 0.75 * clamp(ndl, 0.0, 1.0));
+  vec3 e = alb * lit * 3.2 + vec3(0.12, 0.25, 0.6) * 0.30 * smoothstep(-0.1, 0.3, ndl) * pow(1.0 - z, 3.0);          // air glows blue round the limb
+  return mix(col, e, 1.0 - smoothstep(0.96, 1.0, r));
+}
 #endif
 void main() {
   vec3 rd = normalize(vDir);
+#ifdef MOON
+  vec3 col = vec3(0.0);
+#else
   vec3 col = skyBase(rd);
+#endif
   float cs = max(dot(rd, uSun), 0.0);
   // sun disc
-#ifdef MARS
+#ifdef MOON
+  col += uSunCol * (8.0 * smoothstep(0.99985, 0.99995, cs) + 0.0025 * pow(cs, 400.0) + 0.0004 * pow(cs, 40.0));       // no air to spread it: a hard white disc and only the glare in your visor round it
+#elif defined(OFFW)
   col += uSunCol * 6.0 * smoothstep(0.99993, 0.99998, cs) * (1.0 - uStorm);       // two thirds the size it is from Earth
 #else
   col += uSunCol * 6.0 * smoothstep(0.99985, 0.99995, cs) * (1.0 - uStorm);
@@ -406,6 +445,9 @@ void main() {
   // the Milky Way, where it really is: a band along the galactic plane, brightest towards the centre in Sagittarius.
   // (The stars themselves are drawn as points from the Yale Bright Star Catalogue.)
   float night = 1.0 - smoothstep(-0.16, -0.03, uSun.y);
+#ifdef MOON
+  night = mix(0.25, 1.0, night);          // no air: the stars are out in the day too, if your eyes are shaded from the glare
+#endif
   if (night > 0.0 && rd.y > -0.02) {
     vec3 e = rd * uStarM;                                             // back into the catalogue's frame
     const vec3 GP = vec3(-0.8676, 0.4560, -0.1981), GC = vec3(-0.0550, -0.4839, -0.8734);
@@ -459,7 +501,9 @@ void main() {
       }
     }
   }
-#ifdef MARS
+#ifdef MOON
+  col = earthDisc(col, rd, uPhobos);
+#elif defined(OFFW)
   {
     float nightM = 1.0 - smoothstep(-0.10, 0.05, uSun.y);
     col = marsMoon(col, rd, uPhobos, 1.0, nightM);
@@ -471,7 +515,11 @@ void main() {
   }
 #endif
   // clouds: a slab between 5300 and 6500 m, above every summit on the map
+#ifdef MOON
+  if (false) {
+#else
   if (rd.y > 0.012) {
+#endif
     vec3 ro = cameraPosition;
     float day = smoothstep(-0.12, 0.15, uSun.y);
     float hz = smoothstep(0.012, 0.10, rd.y);
@@ -491,7 +539,7 @@ void main() {
           float ds = cloudD(p + uSun * 150.0) + cloudD(p + uSun * 420.0);
           float hf = (p.y - CLB) / (CLT - CLB);
           vec3 c = shade * (0.50 + 0.75 * hf) + uSunCol * ph * exp(-ds * 1.25) * 0.40;
-#ifdef MARS
+#ifdef OFFW
           float a = 1.0 - exp(-d * dt * 0.0009);          // thin water-ice cloud: a veil, never a heap
 #else
           float a = 1.0 - exp(-d * dt * 0.0040);
@@ -509,7 +557,7 @@ void main() {
       vec2 q = ro.xz + rd.xz * t;
       float d = cloudField(q, 0.25);
       float cov = mix(0.64, 0.30, uCloud);
-#ifdef MARS
+#ifdef OFFW
       float m = smoothstep(cov + 0.05, cov + 0.45, d) * 0.30;
 #else
       float m = smoothstep(cov, cov + 0.22, d);
@@ -583,7 +631,7 @@ void main() {
   a *= thin * smoothstep(B * 0.5, B * 0.36, dist) * smoothstep(0.15, 0.9, depth) * (2.2 / (2.2 + L));
   a *= exp(-0.6 * uFog.x * exp(-uFog.y * cam.y) * dist);
   vec3 lit = skyBase(vec3(0.0, 1.0, 0.0)) * 1.5 + uSunCol * 0.30 + lampLight(p, vec3(0.0)) * 4.0 + uMoonCol * 0.6;
-#ifdef MARS
+#ifdef OFFW
   lit *= vec3(0.72, 0.47, 0.30); a *= 0.6;          // not snow but blown dust
 #endif
   vCol = vec4(lit, min(1.0, a * (0.75 + 0.5 * r2)));
@@ -807,6 +855,9 @@ void main() {
   float t = (CLB + 300.0 - cameraPosition.y) / (max(d.y, 0.0) + 0.05);
   float cov = mix(0.64, 0.30, uCloud);
   float cl = smoothstep(cov - 0.02, cov + 0.16, cloudField(cameraPosition.xz + d.xz * t, 0.25));
+#ifdef MOON
+  night = mix(0.30, 1.0, night); air = 1.0; cl = 0.0;          // no air: steady stars, day and night
+#endif
   float vis = night * (0.20 + 0.80 * air) * step(0.0, d.y) * (1.0 - cl) * (1.0 - uStorm);
   vis *= step(dot(d, uMoon.xyz), 0.99978) * (1.0 - 0.45 * uMoon.w);          // none in front of the moon, fewer in its light
   float tw = aInfo.z < 0.0 ? 1.0 : 1.0 + (0.08 + 0.40 * (1.0 - air)) * sin(uTime * (4.0 + 9.0 * aInfo.z) + aInfo.z * 40.0);

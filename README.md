@@ -1,9 +1,9 @@
 # Matterhorn
 
-Walk from the Schwarzsee meadows to the Hörnli hut, climb the Hörnligrat to the summit, and get back. Or pick **Olympus Mons** on the title screen and climb the escarpment of the tallest volcano on Mars, in a pressure suit at 0.38 g. Runs in the browser (Chrome recommended; WebGL 2).
+Walk from the Schwarzsee meadows to the Hörnli hut, climb the Hörnligrat to the summit, and get back. Or pick **Olympus Mons** on the title screen and climb the escarpment of the tallest volcano on Mars, in a pressure suit at 0.38 g. Or pick **Hadley Delta** and climb from the Apollo 15 lander, Falcon, to the top of Hadley Delta on the Moon at 0.17 g. Runs in the browser (Chrome recommended; WebGL 2).
 
 **Play:** https://jzennamo.github.io/matterhorn/
 
 © 2026 Joseph Zennamo. All rights reserved: see [LICENSE](LICENSE). The code is shown here to read, not to copy, reuse or sell.
 
-Terrain: swissALTI3D, aerial photo SWISSIMAGE © swisstopo · paths © OpenStreetMap contributors · far relief: Mapzen/AWS Terrain Tiles · Mars: HRSC–MOLA Blended DEM (USGS Astrogeology; NASA/JPL/GSFC, ESA/DLR/FU Berlin) and Viking colour mosaic (NASA/USGS) · stars: Yale Bright Star Catalogue · three.js (MIT). See LICENSE for third-party terms.
+Terrain: swissALTI3D, aerial photo SWISSIMAGE © swisstopo · paths © OpenStreetMap contributors · far relief: Mapzen/AWS Terrain Tiles · Mars: HRSC–MOLA Blended DEM (USGS Astrogeology; NASA/JPL/GSFC, ESA/DLR/FU Berlin) and Viking colour mosaic (NASA/USGS) · Moon: LOLA–Kaguya merged DEM SLDEM2015 (NASA GSFC, JAXA) and LRO WAC mosaic (NASA/GSFC/ASU), via USGS Astrogeology · stars: Yale Bright Star Catalogue · three.js (MIT). See LICENSE for third-party terms.

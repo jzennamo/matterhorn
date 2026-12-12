@@ -122,9 +122,9 @@ body.gps #keys { display: none; }
 @media (prefers-reduced-motion: reduce) { #gps { transition: none; } }
 /* Mars: the GPS is projected on the inside of the helmet visor */
 #visor { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .4s; color: #8cffe6; font: 600 14px var(--display); letter-spacing: .06em; text-transform: uppercase; text-shadow: 0 0 6px rgba(80,255,220,.65), 0 0 1px #000; }
-body.mars.gps #visor { opacity: 1; }
-body.mars.gps.fp #visor::before { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse 118% 108% at 50% 42%, transparent 64%, rgba(255,214,150,.07) 78%, rgba(25,16,8,.62) 100%); }
-body.mars.gps.fp #visor::after { content: ""; position: absolute; left: 8%; right: 8%; top: 2.5%; height: 46%; border-radius: 50% 50% 0 0 / 100% 100% 0 0; border-top: 2px solid rgba(255,255,255,.10); }
+body.suit.gps #visor { opacity: 1; }
+body.suit.gps.fp #visor::before { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse 118% 108% at 50% 42%, transparent 64%, rgba(255,214,150,.07) 78%, rgba(25,16,8,.62) 100%); }
+body.suit.gps.fp #visor::after { content: ""; position: absolute; left: 8%; right: 8%; top: 2.5%; height: 46%; border-radius: 50% 50% 0 0 / 100% 100% 0 0; border-top: 2px solid rgba(255,255,255,.10); }
 #vTape { position: absolute; left: 50%; top: 58px; width: 520px; max-width: 70vw; margin-left: min(-260px, -35vw); height: auto; }
 #vRead { position: absolute; left: 0; right: 0; bottom: 22px; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 13px; }
 #vRead b { color: #ffc070; text-shadow: 0 0 6px rgba(255,150,40,.6), 0 0 1px #000; font-size: 15px; }
@@ -133,20 +133,20 @@ body.mars.gps.fp #visor::after { content: ""; position: absolute; left: 8%; righ
 .vm i { width: 18px; height: 18px; margin: -9px 0 6px; border: 2px solid #ffb347; transform: rotate(45deg); box-shadow: 0 0 8px rgba(255,150,40,.8), inset 0 0 6px rgba(255,150,40,.5); }
 .vm b { color: #ffc070; white-space: nowrap; }
 .vm span { white-space: nowrap; font-size: 12px; }
-body.mars.gps #tags .tag:not(.yeti) { display: none; }
+body.suit.gps #tags .tag:not(.yeti) { display: none; }
 #vMark { margin-left: -60px; width: 120px; }
 #vRoute { margin-left: -40px; width: 80px; }
 #vRoute i { width: 0; height: 0; border: 7px solid transparent; border-top: 10px solid #8cffe6; border-bottom: 0; transform: none; box-shadow: none; margin: -14px 0 3px; filter: drop-shadow(0 0 4px rgba(80,255,220,.8)); }
 #vEdge { position: absolute; left: 0; top: 0; width: 0; height: 0; opacity: 0; transition: opacity .2s; }
 #vEdge::before { content: ""; position: absolute; left: -2px; top: -12px; border: 12px solid transparent; border-left: 20px solid #ffb347; border-right: 0; filter: drop-shadow(0 0 6px rgba(255,150,40,.85)); }
 #vEdge span { display: none; }
-body.mars #gps { background: none; border: none; box-shadow: none; padding: 0; width: min(250px, 38vw); right: 26px; bottom: 26px; transform: none; opacity: 0; pointer-events: none; transition: opacity .4s; color: #8cffe6; text-shadow: 0 0 6px rgba(80,255,220,.6), 0 0 1px #000; }
-body.mars.gps #gps { opacity: 1; pointer-events: auto; transform: none; }
-body.mars #gpsMap { border-radius: 50%; border: 2px solid rgba(140,255,230,.75); box-shadow: 0 0 14px rgba(80,255,220,.45), inset 0 0 20px rgba(80,255,220,.35); filter: invert(1) grayscale(1) contrast(1.6) sepia(1) hue-rotate(125deg) saturate(2.5) brightness(1.1); opacity: .62; mix-blend-mode: screen; background: transparent; }
-body.mars #gps .gTop { justify-content: center; } body.mars #gps .gTop span { color: #8cffe6; } body.mars #gpsPlace { display: none; }
-body.mars #gps .gRead { display: none; }
-body.mars #gps .gBtns button { background: rgba(20,60,55,.35); border-color: rgba(140,255,230,.55); color: #8cffe6; padding: 3px 0; }
-@media (pointer: coarse) { #vRead { bottom: auto; top: 118px; } body.mars #gps { left: auto; top: auto; right: 14px; bottom: 150px; width: 180px; margin: 0; } #vTape { top: 50px; } }
+body.suit #gps { background: none; border: none; box-shadow: none; padding: 0; width: min(250px, 38vw); right: 26px; bottom: 26px; transform: none; opacity: 0; pointer-events: none; transition: opacity .4s; color: #8cffe6; text-shadow: 0 0 6px rgba(80,255,220,.6), 0 0 1px #000; }
+body.suit.gps #gps { opacity: 1; pointer-events: auto; transform: none; }
+body.suit #gpsMap { border-radius: 50%; border: 2px solid rgba(140,255,230,.75); box-shadow: 0 0 14px rgba(80,255,220,.45), inset 0 0 20px rgba(80,255,220,.35); filter: invert(1) grayscale(1) contrast(1.6) sepia(1) hue-rotate(125deg) saturate(2.5) brightness(1.1); opacity: .62; mix-blend-mode: screen; background: transparent; }
+body.suit #gps .gTop { justify-content: center; } body.suit #gps .gTop span { color: #8cffe6; } body.suit #gpsPlace { display: none; }
+body.suit #gps .gRead { display: none; }
+body.suit #gps .gBtns button { background: rgba(20,60,55,.35); border-color: rgba(140,255,230,.55); color: #8cffe6; padding: 3px 0; }
+@media (pointer: coarse) { #vRead { bottom: auto; top: 118px; } body.suit #gps { left: auto; top: auto; right: 14px; bottom: 150px; width: 180px; margin: 0; } #vTape { top: 50px; } }
 
 .tag { position: absolute; left: 0; top: 0; margin: -18px 0 0 -90px; width: 180px; white-space: nowrap; text-align: center; font: 600 14px/1.15 var(--display); letter-spacing: .04em; text-shadow: 0 1px 5px rgba(0,0,0,.85); transition: opacity .3s; }
 .tag b { display: block; font-weight: 700; font-size: 15px; text-transform: uppercase; }
@@ -279,6 +279,7 @@ body.mars #gps .gBtns button { background: rgba(20,60,55,.35); border-color: rgb
       <span class="mlabel">World</span>
       <button type="button" class="mbtn" data-world="matterhorn" role="radio" aria-checked="false">Matterhorn <small>Earth</small></button>
       <button type="button" class="mbtn" data-world="olympus" role="radio" aria-checked="false">Olympus Mons <small>Mars</small></button>
+      <button type="button" class="mbtn" data-world="moon" role="radio" aria-checked="false">Hadley Delta <small>Moon</small></button>
     </div>
     <div class="eyebrow" id="tEyebrow">Zermatt · Valais · 45.976° N 7.658° E</div>
     <h1 id="tH1">Matter&shy;horn</h1>
