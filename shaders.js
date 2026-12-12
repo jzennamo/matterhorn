@@ -1,7 +1,8 @@
 // © 2026 Joseph Zennamo. All rights reserved. See LICENSE.
 // GLSL for the Matterhorn prototype. World axes: +x east, +y up, +z south (metres).
+import { WORLD_GLSL } from './world.js';
 
-export const COMMON = /* glsl */ `
+export const COMMON = WORLD_GLSL + /* glsl */ `
 uniform vec3 uSun;      // unit vector towards the sun
 uniform vec3 uSunCol;   // linear radiance of direct sunlight
 uniform float uTime;
@@ -40,16 +41,38 @@ vec3 nightLight(vec3 p, vec3 N, float shd) {
 }
 
 // One cloud field for the sky and for the shadows the clouds throw on the ground.
+#ifdef MARS
+const float CLB = 24000.0, CLT = 25500.0;       // thin water-ice clouds, far above the highest ground
+#else
 const float CLB = 5300.0, CLT = 6200.0;
+#endif
+#ifdef MARS
+// Wisps and streaks in drifting patches: the octaves are turned against each other and warped, so the tile never lines up,
+// and a field of patches far larger than the map decides where there is any cloud at all.
+float cloudField(vec2 xz, float hf) {
+  vec2 q = xz / 46000.0 + uWind * uTime * 0.0005;
+  float pf = texture2D(uNoise, q * 0.137 + vec2(0.21, 0.57)).r * 0.65 + texture2D(uNoise, mat2(0.8, 0.6, -0.6, 0.8) * q * 0.311 + 0.43).a * 0.35;
+  vec2 w = vec2(texture2D(uNoise, q * 0.71 + 0.17).a, texture2D(uNoise, q * 0.71 + 0.63).r) - 0.5;
+  vec2 s = mat2(0.55, 0.835, -0.835, 0.55) * (q + w * 0.55);
+  s *= vec2(1.0, 3.1);                                                   // drawn out along the wind into streaks
+  float d = texture2D(uNoise, s).r * 0.55 + texture2D(uNoise, mat2(0.28, -0.96, 0.96, 0.28) * s * 2.31 + 0.31 + hf * 0.04).a * 0.30 + texture2D(uNoise, s * 5.73 + w + 0.77 - hf * 0.07).r * 0.15;
+  return d * smoothstep(0.30, 0.72, pf) * 1.25;
+}
+#else
 float cloudField(vec2 xz, float hf) {
   vec2 q = xz / 15000.0 + uWind * uTime * 0.0016;
   return texture2D(uNoise, q).r * 0.55 + texture2D(uNoise, q * 2.7 + 0.31 + hf * 0.04).a * 0.30 + texture2D(uNoise, q * 7.1 + 0.77 - hf * 0.07).r * 0.15;
 }
+#endif
 float cloudShadow(vec3 p) {
   if (uLight.y < 0.03) return 1.0;
   vec2 q = p.xz + uLight.xz * ((CLB + 300.0 - p.y) / max(uLight.y, 0.12));
   float cov = mix(0.64, 0.30, uCloud);
+#ifdef MARS
+  return 1.0 - 0.12 * smoothstep(cov + 0.03, cov + 0.24, cloudField(q, 0.25)) * (1.0 - uStorm);
+#else
   return 1.0 - 0.62 * smoothstep(cov + 0.03, cov + 0.24, cloudField(q, 0.25)) * (1.0 - uStorm);
+#endif
 }
 
 // Huts are boxes to the sun: slab test from the shaded point towards it.
@@ -73,6 +96,23 @@ float hutShadow(vec3 ro) {
 }
 
 vec3 skyBase(vec3 rd) {
+#ifdef MARS
+  // Mars: fine dust makes the day sky butterscotch; it scatters blue light forwards, so round a low sun the sky turns blue
+  float day = smoothstep(-0.10, 0.20, uSun.y);
+  float low = 1.0 - smoothstep(0.0, 0.35, uSun.y);
+  float mu = clamp(rd.y, 0.0, 1.0);
+  float cs = max(dot(rd, uSun), 0.0);
+  vec3 zen = mix(vec3(0.005, 0.005, 0.008), vec3(0.20, 0.125, 0.074), day);
+  vec3 hor = mix(vec3(0.010, 0.009, 0.012), vec3(0.58, 0.40, 0.25), day);
+  vec3 col = mix(hor, zen, pow(mu, 0.55));
+  col *= 1.0 - 0.6 * low * day * (1.0 - cs * cs * cs * cs);                              // at dusk the sky away from the sun goes dark brown
+  float aur = pow(cs, 14.0) * 0.6 + pow(cs, 70.0) * 0.8;
+  float dusk = smoothstep(-0.16, 0.0, uSun.y) * (0.12 + 0.88 * low);
+  col = mix(col, vec3(0.16, 0.32, 0.62) * (0.35 + 0.9 * day), clamp(aur * dusk, 0.0, 0.92));
+  col += uSunCol * (0.010 * pow(cs, 5.0) + 0.04 * pow(cs, 48.0));
+  vec3 dust = vec3(0.44, 0.28, 0.16) * (0.06 + 0.94 * day);
+  return mix(col, dust, uStorm * 0.93);
+#else
   float day = smoothstep(-0.12, 0.18, uSun.y);
   float low = 1.0 - smoothstep(0.0, 0.42, uSun.y);
   float mu = clamp(rd.y, 0.0, 1.0);
@@ -88,6 +128,7 @@ vec3 skyBase(vec3 rd) {
   col += uSunCol * (0.012 * pow(cs, 6.0) + 0.05 * pow(cs, 48.0));
   vec3 grey = vec3(0.50, 0.54, 0.60) * (0.10 + 0.90 * day);
   return mix(col, grey, uStorm * 0.93);
+#endif
 }
 
 vec3 applyFog(vec3 col, vec3 ro, vec3 rd, float d) {
@@ -104,7 +145,7 @@ vec3 applyFog(vec3 col, vec3 ro, vec3 rd, float d) {
 // ── bedded, jointed rock: real ledges and blocks added to the survey surface wherever the mountain is steep.
 // main.js carries the same function (relief) so the ground you stand on is the ground you see. Every term is continuous,
 // so the two agree to a millimetre even where float rounding puts a point in a different bed or block.
-export const RELIEF = /* glsl */ `
+export const RELIEF = WORLD_GLSL + /* glsl */ `
 float rh21(vec2 p) { uvec2 q = uvec2(ivec2(floor(p))) * uvec2(1597334673u, 3812015801u); uint n = (q.x ^ q.y) * 1597334673u; return float(n >> 8) * (1.0 / 16777215.0); }
 float rvn(vec2 p) {
   vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -188,7 +229,7 @@ float groundH(vec2 g) { float h = baseH(g); return h + reliefAt(g / (uRelF.z * 2
 `;
 // Where things grow. Hash noise in world metres, so nothing repeats; stony ground, flower drifts and
 // the species in each drift all come from here, for the ground colour, the grass and the flowers alike.
-export const PATCH = /* glsl */ `
+export const PATCH = WORLD_GLSL + /* glsl */ `
 float h21(vec2 p) { uvec2 q = uvec2(ivec2(floor(p))) * uvec2(1597334673u, 3812015801u); uint n = (q.x ^ q.y) * 1597334673u; return float(n >> 8) * (1.0 / 16777215.0); }
 float vn(vec2 p) {
   vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -325,12 +366,43 @@ float cloudD(vec3 p) {
 }
 const float MOONR = 0.0210;        // the moon's radius in the sky, radians: four to five times life size so the phase reads
 float seaM(vec2 q, vec2 c, float r) { vec2 d = (q - c) / r; return 1.0 - smoothstep(0.35, 1.0, dot(d, d)); }
+#ifdef MARS
+uniform vec4 uPhobos, uDeimos;          // xyz towards each moon, w its radius in the sky (radians)
+// A dark, lumpy moon lit by the sun from where the sun really is, so it shows its phase.
+vec3 marsMoon(vec3 col, vec3 rd, vec4 m, float lumpy, float nightM) {
+  if (m.y < -0.01) return col;
+  float ecl = m.w < 0.0 ? 0.05 : 1.0; m.w = abs(m.w);
+  vec3 c = cross(rd, m.xyz);
+  float ang = length(c);
+  if (dot(rd, m.xyz) < 0.0 || ang > m.w * 3.0) return col;
+  vec3 pole = vec3(0.0, 1.0, 0.0);
+  vec3 my = normalize(pole - m.xyz * dot(pole, m.xyz)), mx = cross(m.xyz, my);
+  vec2 q = vec2(dot(rd, mx), dot(rd, my)) / m.w;
+  q = mat2(0.86, 0.5, -0.5, 0.86) * q * vec2(1.0, 1.0 + 0.25 * lumpy);           // potato-shaped
+  float a = atan(q.y, q.x), edge = 1.0 + lumpy * (0.07 * sin(a * 3.0 + 1.3) + 0.05 * sin(a * 5.0 + 0.4));
+  float r = length(q) / edge;
+  if (r >= 1.0) return col;
+  float z = sqrt(1.0 - r * r);
+  vec3 n = q.x * mx + q.y * my - z * m.xyz;
+  float ndl = dot(n, uSun);
+  float lit = smoothstep(-0.05, 0.15, ndl) * (0.55 + 0.45 * clamp(ndl, 0.0, 1.0));
+  float nz = texture2D(uNoise, q * 0.31 + m.w * 40.0).r;
+  float nz2 = texture2D(uNoise, q * 0.93 + 0.61).a;
+  float alb = (0.70 + 0.45 * nz) * (0.80 + 0.35 * nz2) - 0.30 * lumpy * seaM(q, vec2(-0.45, 0.10), 0.38);          // Stickney crater on Phobos
+  vec3 mcol = vec3(0.50, 0.44, 0.38) * alb * lit * ecl * mix(0.20, 0.85, nightM) * (0.35 + 0.65 * smoothstep(-0.02, 0.2, rd.y));
+  return mix(col, col * (1.0 - nightM * 0.95) + mcol, (1.0 - smoothstep(0.85, 1.0, r)) * (1.0 - uStorm));
+}
+#endif
 void main() {
   vec3 rd = normalize(vDir);
   vec3 col = skyBase(rd);
   float cs = max(dot(rd, uSun), 0.0);
   // sun disc
+#ifdef MARS
+  col += uSunCol * 6.0 * smoothstep(0.99993, 0.99998, cs) * (1.0 - uStorm);       // two thirds the size it is from Earth
+#else
   col += uSunCol * 6.0 * smoothstep(0.99985, 0.99995, cs) * (1.0 - uStorm);
+#endif
   // the Milky Way, where it really is: a band along the galactic plane, brightest towards the centre in Sagittarius.
   // (The stars themselves are drawn as points from the Yale Bright Star Catalogue.)
   float night = 1.0 - smoothstep(-0.16, -0.03, uSun.y);
@@ -387,6 +459,17 @@ void main() {
       }
     }
   }
+#ifdef MARS
+  {
+    float nightM = 1.0 - smoothstep(-0.10, 0.05, uSun.y);
+    col = marsMoon(col, rd, uPhobos, 1.0, nightM);
+    // Deimos is a few pixels across even at four times its size: a bright star with a small glow, dimmed by the day sky.
+    if (uDeimos.y > -0.01 && dot(rd, uDeimos.xyz) > 0.0) {
+      float ang = length(cross(rd, uDeimos.xyz)), lit = (0.5 + 0.5 * dot(-uDeimos.xyz, uSun)) * (uDeimos.w < 0.0 ? 0.05 : 1.0);
+      col += vec3(1.0, 0.94, 0.86) * lit * (exp(-ang * ang / (uDeimos.w * uDeimos.w)) * 1.4 + exp(-ang * 300.0) * 0.05) * mix(0.10, 1.0, nightM) * (1.0 - uStorm);
+    }
+  }
+#endif
   // clouds: a slab between 5300 and 6500 m, above every summit on the map
   if (rd.y > 0.012) {
     vec3 ro = cameraPosition;
@@ -408,7 +491,11 @@ void main() {
           float ds = cloudD(p + uSun * 150.0) + cloudD(p + uSun * 420.0);
           float hf = (p.y - CLB) / (CLT - CLB);
           vec3 c = shade * (0.50 + 0.75 * hf) + uSunCol * ph * exp(-ds * 1.25) * 0.40;
+#ifdef MARS
+          float a = 1.0 - exp(-d * dt * 0.0009);          // thin water-ice cloud: a veil, never a heap
+#else
           float a = 1.0 - exp(-d * dt * 0.0040);
+#endif
           L += T * a * c; T *= 1.0 - a;
           if (T < 0.03) break;
         }
@@ -422,7 +509,11 @@ void main() {
       vec2 q = ro.xz + rd.xz * t;
       float d = cloudField(q, 0.25);
       float cov = mix(0.64, 0.30, uCloud);
+#ifdef MARS
+      float m = smoothstep(cov + 0.05, cov + 0.45, d) * 0.30;
+#else
       float m = smoothstep(cov, cov + 0.22, d);
+#endif
       float dl = cloudField(q + uSun.xz * 300.0, 0.25);
       float lit = clamp(0.55 + (d - dl) * 5.0, 0.0, 1.0);
       vec3 cl = mix(shade, vec3(0.16) + uSunCol * 0.34, lit);
@@ -492,6 +583,9 @@ void main() {
   a *= thin * smoothstep(B * 0.5, B * 0.36, dist) * smoothstep(0.15, 0.9, depth) * (2.2 / (2.2 + L));
   a *= exp(-0.6 * uFog.x * exp(-uFog.y * cam.y) * dist);
   vec3 lit = skyBase(vec3(0.0, 1.0, 0.0)) * 1.5 + uSunCol * 0.30 + lampLight(p, vec3(0.0)) * 4.0 + uMoonCol * 0.6;
+#ifdef MARS
+  lit *= vec3(0.72, 0.47, 0.30); a *= 0.6;          // not snow but blown dust
+#endif
   vCol = vec4(lit, min(1.0, a * (0.75 + 0.5 * r2)));
 }
 `;
@@ -588,7 +682,7 @@ void main() {
   vec3 root = mix(vec3(0.030, 0.11, 0.012), vec3(0.06, 0.17, 0.02), vInfo.y);
   vec3 tip = mix(vec3(0.11, 0.30, 0.04), vec3(0.30, 0.40, 0.08), vInfo.y);
   vec3 alb = mix(root, tip, vInfo.x);
-  vec3 ph = texture2D(uOrtho, vW.xz / 8000.0, 2.0).rgb;
+  vec3 ph = texture2D(uOrtho, vW.xz / MAPSZ, 2.0).rgb;
   float green = smoothstep(0.98, 1.12, ph.g / max(max(ph.r, ph.b), 0.01));       // only where the photo is meadow too
   alb = mix(alb, max(mix(vec3(dot(ph, vec3(0.3, 0.59, 0.11))), ph, 1.55), 0.0) * mix(0.32, 0.80, vInfo.x), 0.6 * green * uOrthoOn);
   float straw = max(vKind.x, 0.0), leaf = max(-vKind.x, 0.0);

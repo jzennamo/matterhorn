@@ -35,3 +35,11 @@ its own terms):
   far16.png             far relief from Mapzen/AWS Terrain Tiles
                         (https://github.com/tilezen/joerd/blob/master/docs/attribution.md)
   stars.js (star data)  Yale Bright Star Catalogue, 5th ed., public domain
+  worlds/olympus/height16.png, normal2m.jpg, detail8.png, maps.png, far16.png
+                        derived from the Mars HRSC-MOLA Blended DEM v2, USGS
+                        Astrogeology Science Center (MOLA: NASA/JPL/GSFC;
+                        HRSC: ESA/DLR/FU Berlin)
+  worlds/olympus/ortho4k.jpg, farcol.jpg
+                        colours derived from the Viking MDIM 2.1 colour mosaic,
+                        NASA/USGS
+                        (https://astrogeology.usgs.gov)

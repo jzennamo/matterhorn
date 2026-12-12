@@ -97,7 +97,7 @@ float printD(vec2 q, float kind) { return kind < 0.5 ? soleD(q) : yetiD(q); }
 // towards the light throws its shadow across the floor.
 void stamp(vec2 d, vec2 fw, float w, float kind, float snow, vec2 ts, float cotE, float treadF, inout vec3 alb, inout vec3 dgFp, inout float fpShade, inout float fpOcc) {
   vec2 sw = vec2(fw.y, -fw.x) * sign(w);
-  float k = abs(w) * snow, sc = 1.0 + kind;
+  float k = abs(w) * snow, sc = 1.0 + kind;          // snow: how much the ground takes a print (snow, or on Mars loose dust)
   vec2 q = vec2(dot(d, fw), dot(d, sw));
   float s0 = printD(q, kind);
   if (s0 > 0.05 * sc || k < 0.01) return;
@@ -112,7 +112,12 @@ void stamp(vec2 d, vec2 fw, float w, float kind, float snow, vec2 ts, float cotE
   fpOcc = max(fpOcc, pit * (1.0 + 1.3 * kind));
   float tread = (1.0 - kind) * smoothstep(0.30, 0.70, abs(fract(q.x / 0.026 + abs(q.y) * 9.0) - 0.5) * 2.0);          // the lugs of a boot sole
   alb *= 1.0 - pit * (0.07 + 0.10 * kind + 0.10 * tread * treadF);                                                                   // pressed snow is greyer
+#ifdef MARS
+  alb *= 1.0 - pit * 0.16;                                                                  // dust pressed down is darker: the bright film on top breaks
+  alb = mix(alb, alb * vec3(1.06, 0.90, 0.80), pit * 0.5);
+#else
   alb = mix(alb, alb * vec3(0.80, 0.87, 1.0), pit * 0.5);
+#endif
   dgFp += vec3(gw.x, 0.0, gw.y) * (lip * 0.55 - wall * 1.7);                                                           // walls slope in, the pushed-up rim slopes away
 }
 // One size of stone laid on the ground colour g: each its own grey, lit on the side to the light, dark where it meets the ground, and throwing a shadow.
@@ -219,11 +224,18 @@ void main() {
   float rock = smoothstep(0.20, 0.34, mix(slope, slopeR, relN * 0.55) + (n2.r - 0.5) * 0.14 + (n3.r - 0.5) * 0.06);      // treads gather rubble and turf, risers stay bare
   float gAlt = 1.0 - smoothstep(2450.0, 2950.0, h + (n1.r - 0.5) * 320.0 + (n0.a - 0.5) * 260.0);
   float grass = gAlt * (1.0 - max(rock, smoothstep(0.20, 0.34, slope + (n2.r - 0.5) * 0.14 + (n3.r - 0.5) * 0.06)));      // turf by the lie of the whole face: ledges on a wall carry rubble, not lawn
+#ifdef MARS
+  snowP = 0.0; snow = 0.0; dustG = 0.0; rim = 0.0; grass = 0.0; gAlt = 0.0;          // no snow, no turf
+#endif
 
   // ---- albedo
   float strata = texture2D(uNoise, vec2(h / 520.0 + n0.r * 0.5, dot(p.xz, vec2(0.7, 0.7)) / 9000.0)).r;
   vec3 rockC = mix(vec3(0.135, 0.127, 0.122), vec3(0.39, 0.34, 0.285), smoothstep(0.30, 0.70, strata * 0.6 + n2.r * 0.4));
   rockC = mix(rockC, vec3(0.40, 0.25, 0.15), smoothstep(0.56, 0.78, n1.a) * 0.45);
+#ifdef MARS
+  rockC = mix(vec3(0.105, 0.080, 0.064), vec3(0.25, 0.150, 0.092), smoothstep(0.30, 0.70, strata * 0.6 + n2.r * 0.4));      // basalt under a film of red dust
+  rockC = mix(rockC, vec3(0.34, 0.18, 0.095), smoothstep(0.56, 0.78, n1.a) * 0.45);
+#endif
   rockC *= 0.72 + 0.56 * n3.r;                             // facets
   float crack = clamp(n2.a * 0.30 * farF + n3.a * 0.42 * midF + n4.a * 0.55 * nearF, 0.0, 1.0);
   rockC *= 1.0 - 0.30 * crack;
@@ -231,15 +243,23 @@ void main() {
   rockC *= 1.0 - 0.38 * n5.a * microF - 0.25 * n6.a * microG;                                         // hairline cracks
   rockC *= 1.0 + (vn(p.xz * 140.0 + p.y * 61.0) - 0.5) * 0.30 * microG;                               // mineral speckle
   float lich = smoothstep(0.80, 0.88, vn(pr.xz * 4.3 + pr.y * 2.9)) * microF * (1.0 - smoothstep(2700.0, 3500.0, h));
+#ifdef MARS
+  lich = 0.0;
+#endif
   rockC = mix(rockC, mix(vec3(0.42, 0.40, 0.07), vec3(0.50, 0.24, 0.05), step(0.5, vn(pr.xz * 0.9))) * (0.7 + 0.6 * n6.r), lich * 0.55);      // map lichen and orange crust
   rockC *= 1.0 - 0.40 * under * steep;
   rockC = mix(rockC, rockC * vec3(1.16, 1.08, 0.94), ledge * steep);
   rockC *= 1.0 + 0.22 * relLip;                           // worn, paler edges
   float loose = looseQ * smoothstep(0.17, 0.22, slope);          // rubble bands: holds break here
   rockC = mix(rockC, vec3(0.46, 0.34, 0.19) * (0.65 + 0.6 * n4.r), loose * 0.6);
+#ifndef MARS
   rockC = mix(rockC, vec3(0.20, 0.23, 0.10), smoothstep(0.62, 0.80, s3.a) * (1.0 - smoothstep(2500.0, 3300.0, h)) * 0.35);   // lichen
+#endif
 
   vec3 screeC = mix(vec3(0.22, 0.205, 0.19), vec3(0.42, 0.39, 0.355), n3.r) * (0.80 + 0.4 * n4.r);
+#ifdef MARS
+  screeC = mix(vec3(0.20, 0.115, 0.070), vec3(0.36, 0.20, 0.108), n3.r) * (0.80 + 0.4 * n4.r);      // regolith: red dust and dark grit
+#endif
   screeC *= 1.0 - 0.12 * clamp(n4.a * nearF, 0.0, 1.0);
   // scree is stones: gravel at your feet, cobbles, blocks, and big blocks that still read from across the slope. Each size is dropped
   // only when a stone of it is too small to see, so the ground does not turn to smooth paint a few steps away.
@@ -287,18 +307,30 @@ void main() {
   alb = mix(alb, vec3(0.115, 0.105, 0.085) * (0.6 + 0.8 * n3.r), water);       // lake bed
   // ---- the real ground: swisstopo's aerial photo gives the colour, the procedural layers above give it grain up close
   if (uOrthoOn > 0.0) {
-    vec2 ouv = p.xz / 8000.0;
+    vec2 ouv = p.xz / MAPSZ;
     vec3 ph = texture2D(uOrtho, ouv).rgb;
     float stretch = smoothstep(0.36, 0.66, slope);         // the photo looks straight down: on walls it smears, so only its tone is used there
     ph = mix(ph, texture2D(uOrtho, ouv, 3.5).rgb, stretch);
     float pl = dot(ph, vec3(0.30, 0.59, 0.11));
     float psat = (max(ph.r, max(ph.g, ph.b)) - min(ph.r, min(ph.g, ph.b))) / max(pl, 0.02);
+#ifdef MARS
+    float psnow = 0.0;
+#else
     float psnow = smoothstep(0.40, 0.58, pl) * (1.0 - smoothstep(0.12, 0.30, psat));       // summer snow in the photo: the game decides where snow lies
+#endif
     float al = max(dot(alb, vec3(0.30, 0.59, 0.11)), 0.004);
+#ifdef MARS
+    float meanL = mix(0.19, 0.13, rock);
+#else
     float meanL = mix(mix(mix(0.27, 0.13, grass), 0.05, mk.b * 0.85 * (1.0 - rock)), 0.20, rock);
+#endif
     float rel = clamp(al / meanL, 0.40, 1.9);
     float detF = max(1.0 - smoothstep(40.0, 420.0, dist), stretch);
+#ifdef MARS
+    ph *= 0.50;                     // made for the game: its colours need no boost
+#else
     ph = max(mix(vec3(pl), ph, 1.55), 0.0) * 0.50;
+#endif
     vec3 pa = ph * mix(1.0, rel, detF * 0.9);
     pa = mix(pa, alb * (0.6 + 0.4 * clamp(pl * 0.50 / max(meanL, 0.03), 0.5, 2.0)), 0.35 * microF + 0.30 * stretch);      // within arm's reach the stone itself shows
     float edge = min(min(ouv.x, ouv.y), min(1.0 - ouv.x, 1.0 - ouv.y));
@@ -306,11 +338,18 @@ void main() {
   }
   alb *= 1.0 - (0.10 * relF + 0.16 * relN) * smoothstep(0.06, 0.34, slopeR - slope) + 0.10 * relN * smoothstep(0.06, 0.30, slope - slopeR);      // riser faces are darker, broken rock; ledges carry pale dust
   slabV *= (1.0 - snow) * (1.0 - grass); jointV *= (1.0 - snow) * (1.0 - grass);
+#ifdef MARS
+  alb = mix(alb, alb * vec3(0.86, 0.80, 0.78), slabV * 0.6);                             // slab: swept clean of dust, darker
+#else
   alb = mix(alb, vec3(dot(alb, vec3(0.40))) * vec3(0.97, 1.0, 1.05), slabV * 0.85);     // slab: clean, cool grey, nothing on it
+#endif
   alb = mix(alb, alb * vec3(1.16, 0.86, 0.54), loose * relA * (1.0 - snow) * 0.72);     // loose: rust and rubble
   alb *= 1.0 - 0.42 * jointV;                                                           // crack lines
   float crev = smoothstep(0.60, 0.74, texture2D(uNoise, vec2(p.x / 30.0, p.z / 260.0) + n1.rg * 0.2).r);
   float ice = crev * smoothstep(0.05, 0.16, slope) * (1.0 - smoothstep(3350.0, 3700.0, h));
+#ifdef MARS
+  ice = 0.0;
+#endif
   // ---- the sward. The photo gives a meadow its colour from across the valley. At your feet it is roots, straw and bare soil between the
   // blades; a little further off you look across the blade tips: tussocks and hollows, straw patches, each tussock shading its neighbour.
   // That is painted here out to a few hundred metres, so the meadow does not turn to a smooth photo where the real blades stop.
@@ -363,8 +402,13 @@ void main() {
   // ---- footprints: the climber's last steps pressed into the snow (boot soles, left and right), and the yeti's
   vec3 dgFp = vec3(0.0);
   float fpOcc = 0.0, fpShade = 0.0;
+#ifdef MARS
+  float fpM = (1.0 - rock) * (1.0 - smoothstep(0.24, 0.40, slope)) * (1.0 - 0.8 * slabV);          // loose dust and grit takes a boot print; bare rock does not
+#else
+  float fpM = snow;
+#endif
 #if !defined(T_MID) && !defined(T_FAR) && !defined(T_NOPRINT)
-  if (snow > 0.05) {
+  if (fpM > 0.05) {
     vec2 ts = uLight.xz / max(length(uLight.xz), 0.05), fc = p.xz - uPrintC.xy, yc = p.xz - uYPrintC.xy;
     float cotE = clamp(length(uLight.xz) / max(uLight.y, 0.05), 0.0, 3.5), treadF = 1.0 - smoothstep(2.5, 7.0, dist);
     if (dot(fc, fc) < uPrintC.z * uPrintC.z) for (int c = 0; c < 8; c++) {
@@ -374,7 +418,7 @@ void main() {
         int i = c * 8 + k;
         vec2 d = p.xz - uPrint[i].xy;
         if (abs(d.x) + abs(d.y) > 0.42) continue;
-        stamp(d, uPrint[i].zw, uPrintW[i], 0.0, snow, ts, cotE, treadF, alb, dgFp, fpShade, fpOcc);
+        stamp(d, uPrint[i].zw, uPrintW[i], 0.0, fpM, ts, cotE, treadF, alb, dgFp, fpShade, fpOcc);
       }
     }
     if (dot(yc, yc) < uYPrintC.z * uYPrintC.z) for (int c = 0; c < 3; c++) {
@@ -384,7 +428,7 @@ void main() {
         int i = c * 8 + k;
         vec2 d = p.xz - uYPrint[i].xy;
         if (abs(d.x) + abs(d.y) > 1.30) continue;
-        stamp(d, uYPrint[i].zw, uYPrintW[i], 1.0, snow, ts, cotE, treadF, alb, dgFp, fpShade, fpOcc);
+        stamp(d, uYPrint[i].zw, uYPrintW[i], 1.0, fpM, ts, cotE, treadF, alb, dgFp, fpShade, fpOcc);
       }
     }
     shd *= 1.0 - 0.80 * fpShade;
@@ -552,7 +596,7 @@ vec3 mirror(vec3 ro, vec3 rd) {
   bool hit = false;
   for (int i = 0; i < 36; i++) {
     vec3 q = ro + rd * t;
-    if (q.x < 0.0 || q.z < 0.0 || q.x > 8000.0 || q.z > 8000.0 || q.y > 4600.0) break;
+    if (q.x < 0.0 || q.z < 0.0 || q.x > MAPSZ || q.z > MAPSZ || q.y > 4600.0) break;
     if (q.y < H1(q.xz)) { hit = true; break; }
     pt = t; st *= 1.19; t += st;
   }
@@ -568,7 +612,7 @@ vec3 mirror(vec3 ro, vec3 rd) {
   float snow = smoothstep(-130.0, 130.0, q.y - (3080.0 - 950.0 * uSnowAdd + (n0.r - 0.5) * 520.0 + N.z * 380.0)) * (1.0 - smoothstep(0.20, 0.36, slope));
   float rock = max(smoothstep(0.10, 0.22, slope), smoothstep(2450.0, 2900.0, q.y));
   vec3 alb = mix(vec3(0.10, 0.20, 0.04), vec3(0.26, 0.235, 0.205), rock);
-  vec3 ph = texture2D(uOrtho, q.xz / 8000.0, 2.0).rgb;
+  vec3 ph = texture2D(uOrtho, q.xz / MAPSZ, 2.0).rgb;
   float pl = dot(ph, vec3(0.30, 0.59, 0.11));
   alb = mix(alb, max(mix(vec3(pl), ph, 1.55), 0.0) * 0.50, uOrthoOn * (1.0 - smoothstep(0.40, 0.58, pl)));
   alb = mix(alb, vec3(0.82, 0.85, 0.91), snow);
@@ -667,6 +711,9 @@ export const FAR_FS = COMMON + /* glsl */ `
 uniform sampler2D uFarN;
 uniform vec4 uFarP;
 uniform float uSnowAdd;
+#ifdef MARS
+uniform sampler2D uFarC;        // Viking colour mosaic
+#endif
 varying vec3 vW;
 void main() {
   vec3 p = vW;
@@ -680,9 +727,20 @@ void main() {
   vec4 n0 = texture2D(uNoise, p.xz / 5200.0), n1 = texture2D(uNoise, p.xz / 900.0 + 0.37), n2 = texture2D(uNoise, p.xz / 210.0 + 0.11);
   float slope = 1.0 - N.y + (n2.r - 0.5) * 0.10 + (n1.a - 0.5) * 0.08;      // the coarse grid smooths the faces: put some crag back
   vec2 dg = (n1.gb - 0.5) * 0.9 + (n2.gb - 0.5) * 0.7;
+#ifdef MARS
+  N = normalize(N + vec3(dg.x, 0.0, dg.y) * 1.2 * clamp(slope - 0.04, 0.0, 0.4));          // the plains are smooth: a texture's repeat would show as a grid on them
+#else
   N = normalize(N + vec3(dg.x, 0.0, dg.y) * (0.18 + 1.6 * clamp(slope, 0.0, 0.4)));
+#endif
   vec3 V = p - cameraPosition; float dist = length(V); V /= dist;
 
+#ifdef MARS
+  vec3 vk = texture2D(uFarC, ((p.xz - uFarP.x) / uFarP.y + 0.5) / uFarP.z).rgb;
+  float vl = dot(vk, vec3(0.30, 0.59, 0.11)) / 0.38;
+  float dustF = clamp(0.62 + 1.1 * (vl - 1.0) - 0.75 * smoothstep(0.06, 0.30, slope) + (n0.r - 0.5) * 0.35 + (ao - 0.85) * 0.8, 0.0, 1.0);
+  vec3 alb = mix(vec3(0.115, 0.082, 0.062), vec3(0.32, 0.175, 0.092), dustF) * (0.90 + 0.20 * n0.a);
+  float snow = 0.0;
+#else
   float snowLine = 3080.0 - 950.0 * uSnowAdd + (n0.r - 0.5) * 520.0 + N.z * 380.0 - (1.0 - ao) * 320.0;
   float snow = smoothstep(-130.0, 130.0, h + (n1.r - 0.5) * 240.0 - snowLine) * (1.0 - smoothstep(0.17, 0.33, slope));
   snow *= 1.0 - 0.7 * smoothstep(0.90, 0.99, ao + (n2.a - 0.5) * 0.08) * (1.0 - smoothstep(3500.0, 4100.0, h));   // wind-blown ridges show rock
@@ -695,6 +753,7 @@ void main() {
   vec3 alb = mix(grassC, vec3(0.035, 0.075, 0.03), forest * 0.9);
   alb = mix(alb, rockC, rock);
   alb = mix(alb, vec3(0.82, 0.85, 0.91), snow);
+#endif
 
   float wrap = 0.22 * snow;
   float dif = clamp((dot(N, uSun) + wrap) / (1.0 + wrap), 0.0, 1.0);
@@ -750,6 +809,9 @@ void main() {
   float n1 = textureLod(uNoise, aPos.xz / 620.0 + 0.37, 0.0).r;
   float snowLine = 3080.0 - 950.0 * uSnowAdd + (n0.r - 0.5) * 520.0 + (nt.y * 2.0 - 1.0) * 380.0 - (1.0 - nt.z) * 520.0;
   float over = aPos.y + (n1 - 0.5) * 240.0 - snowLine;
+#ifdef MARS
+  over = -1e5;
+#endif
   vW = wp; vL = v * sz;
   vOff = vec3(aSeed.xz * 7.3, smoothstep(-600.0, -100.0, over) * smoothstep(0.02, 0.25, uSnowAdd));
   vInfo = vec4(r2, up, pres, smoothstep(0.44, 0.56, snowField(smoothstep(-130.0, 130.0, over), aPos.xz)));
@@ -778,10 +840,18 @@ void main() {
   float nearK = 1.0 - smoothstep(10.0, 60.0, dist);
   // smooth where the stone is rounded, flat on its broken faces (the cuts carry their own normal); only a trace of the mesh's own facets
   vec3 N = normalize(mix(normalize(vN), Nf, 0.18) + vec3(n.g - 0.5, 0.0, n.b - 0.5) * 0.45 + vec3(nf.g - 0.5, 0.0, nf.b - 0.5) * 0.9 * nearK);
+#ifdef MARS
+  vec3 own = mix(vec3(0.10, 0.078, 0.064), vec3(0.24, 0.15, 0.10), vInfo.x) * (0.72 + 0.36 * n.r + 0.28 * nf.a);      // vesicular basalt, dusted red
+#else
   vec3 own = mix(vec3(0.17, 0.16, 0.15), vec3(0.40, 0.37, 0.33), vInfo.x) * (0.72 + 0.36 * n.r + 0.28 * nf.a);
-  vec3 ph = texture2D(uOrtho, vW.xz / 8000.0, 2.5).rgb;
+#endif
+  vec3 ph = texture2D(uOrtho, vW.xz / MAPSZ, 2.5).rgb;
   float pl = dot(ph, vec3(0.30, 0.59, 0.11)), psat = (max(ph.r, max(ph.g, ph.b)) - min(ph.r, min(ph.g, ph.b))) / max(pl, 0.02);
+#ifdef MARS
+  float psnow = 0.0;
+#else
   float psnow = smoothstep(0.40, 0.58, pl) * (1.0 - smoothstep(0.12, 0.30, psat));          // snow in the photo says nothing about the stone
+#endif
   vec3 gnd = ph * 0.5;                                                                    // stones take after the ground they lie on, a shade greyer
   vec3 alb = mix(own * mix(0.75, 1.0, psnow), mix(vec3(dot(gnd, vec3(0.30, 0.59, 0.11))), gnd, 0.45) * (0.80 + 0.5 * n.r + 0.3 * nf.a) * 1.05, 0.7 * uOrthoOn * (1.0 - psnow));
   alb *= 0.88 + 0.22 * N.y;                                                               // weathered pale on top, dark and damp underneath
@@ -845,7 +915,11 @@ void main() {
   V /= dist;
   float clear = (applyFog(vec3(1.0), cameraPosition, V, dist) - applyFog(vec3(0.0), cameraPosition, V, dist)).g;
   float a = max(thrown, ao) * vK * clear;
+#ifdef MARS
+  vec3 m = mix(vec3(1.0), vec3(0.40, 0.30, 0.24), a);          // what is left when the sun is taken away: skylight, which here is butterscotch
+#else
   vec3 m = mix(vec3(1.0), vec3(0.25, 0.31, 0.45), a);          // what is left when the sun is taken away: skylight, bluish
+#endif
   gl_FragColor = vec4(uLinOut > 0.5 ? m : pow(m, vec3(0.45)), 1.0);
 }
 `;
@@ -882,7 +956,11 @@ void main() {
   float pane = step(0.5, vGlow) * step(vGlow, 1.5), roof = step(1.5, vGlow);
   vec3 alb = vC * (0.80 + 0.25 * n.r + 0.20 * nf.a);
   alb *= 1.0 - 0.22 * step(0.80, fract(vL.y * mix(2.6, 0.0, max(pane, roof)))) * (1.0 - abs(N.y));      // courses of stone and board
+#ifdef MARS
+  float snowy = 0.0;
+#else
   float snowy = clamp(smoothstep(2900.0, 3400.0, vW.y) * 0.9 + uSnowAdd * 1.3 - 0.08, 0.0, 1.0);
+#endif
   float sn = roof * snowy * smoothstep(0.25, 0.55, N.y + (n.a - 0.5) * 0.5 + snowy * 0.3);
   alb = mix(alb, vec3(0.82, 0.85, 0.91), sn);
   float shd = texture2D(uShadow, vUv).r * cloudShadow(vW);

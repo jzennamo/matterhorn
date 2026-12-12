@@ -5,6 +5,8 @@ import * as SH2 from './shaders2.js';
 import { buildClimber, buildYeti, buildHands, buildIbex, buildSheep, buildMarmot, buildChough, buildButterflies, buildBlob } from './figures.js';
 import { makePost } from './post.js';
 import { pad, pollPad, connectJoyCon, bluetoothOK, padConnected, padName, parseReport } from './pad.js';
+import { WLD, WID, WORLDS, goWorld } from './world.js';
+const MARS = WLD.mars, GRAV = WLD.g;          // which world, and its gravity in Earth gravities
 
 // ───────────────────────── tuning ─────────────────────────
 const CFG = {
@@ -140,8 +142,8 @@ function buildRelief() {
     if (gl < 0.6) continue;
     const h = H[k], inv = 1 / Math.sqrt(1 + gl * gl), ao = maps[k * 3] / 255;
     const snowLine = 3080 - gz * inv * 380 - (1 - ao) * 520, sMax = lerp(0.25, 0.37, sstep(2900, 4300, h)) + 0.07 * gz / gl;
-    if (h > snowLine && 1 - inv < sMax + 0.04) continue;                    // snow and firn slopes stay smooth
-    const turf = 1 - sstep(2450, 2950, h);                                  // down where grass grows, only ground steep enough to be bare rock
+    if (!MARS && h > snowLine && 1 - inv < sMax + 0.04) continue;                    // snow and firn slopes stay smooth
+    const turf = MARS ? 0 : 1 - sstep(2450, 2950, h);                                  // down where grass grows, only ground steep enough to be bare rock
     a[k] = sstep(lerp(0.62, 0.80, turf), lerp(0.95, 1.14, turf), gl) * (1 - 0.55 * sstep(1.9, 4.0, gl)) * (1 - maps[k * 3 + 2] / 255);      // from scrambling ground up; less on the steepest walls, where steps get too narrow to build
   }
   for (let pass = 0; pass < 2; pass++) {
@@ -154,6 +156,8 @@ function buildRelief() {
   if (P.schwarzsee) clearRelief(P.schwarzsee[0], P.schwarzsee[1], 40, 60);
   if (P.hornli) clearRelief(P.hornli[0], P.hornli[1], 34, 52);
   if (P.summit) clearRelief(P.summit[0], P.summit[1], 7, 15);
+  if (P.base) clearRelief(P.base[0], P.base[1], 40, 60);
+  if (P.rim) clearRelief(P.rim[0], P.rim[1], 7, 15);
   for (let j = 0; j < NC; j++) for (let i = 0; i < NC; i++) if (REL[j * G + i]) RELANY[((j / RB) | 0) * RBN + ((i / RB) | 0)] = 1;
 }
 const _g = { x: 0, z: 0 };
@@ -222,10 +226,10 @@ let normBitmap = null;
 async function loadData(progress) {
   progress('Loading terrain');
   // 2 m normals are a large texture: desktop only, and optional if it fails to load
-  const hiNormals = isTouch ? null : fetch('./normal2m.jpg').then((r) => (r.ok ? r.blob() : null)).then((b) => b && createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })).catch(() => null);
-  const detP = isTouch ? null : decodePNG('./detail8.png').catch(() => null);     // optional: 2 m height detail
-  const farP = Promise.all([fetch('./far.json').then((r) => r.json()), decodePNG('./far16.png')]).then(([m, hp]) => ({ m, hp })).catch(() => null);   // optional: the mountains beyond the square
-  const [m, hp, mp] = await Promise.all([fetch('./meta.json').then((r) => r.json()), decodePNG('./height16.png'), decodePNG('./maps.png')]);
+  const hiNormals = isTouch ? null : fetch(WLD.dir + 'normal2m.jpg').then((r) => (r.ok ? r.blob() : null)).then((b) => b && createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })).catch(() => null);
+  const detP = isTouch ? null : decodePNG(WLD.dir + 'detail8.png').catch(() => null);     // optional: 2 m height detail
+  const farP = Promise.all([fetch(WLD.dir + 'far.json').then((r) => r.json()), decodePNG(WLD.dir + 'far16.png'), MARS ? fetchBitmap(WLD.dir + 'farcol.jpg').catch(() => null) : null]).then(([m, hp, col]) => ({ m, hp, col })).catch(() => null);   // optional: the mountains beyond the square
+  const [m, hp, mp] = await Promise.all([fetch(WLD.dir + 'meta.json').then((r) => r.json()), decodePNG(WLD.dir + 'height16.png'), decodePNG(WLD.dir + 'maps.png')]);
   normBitmap = await hiNormals;
   farData = await farP;
   meta = m; cell = m.cell; SIZE = NC * cell; maps = mp.data;
@@ -273,7 +277,7 @@ const U = {
   uRelief: { value: null }, uRelC: { value: new THREE.Vector3() }, uRelF: { value: new THREE.Vector3(15, 23, 1) },      // rock relief: amount map; fine mesh centre (x, z, on); fade distances and map scale
   uRock: { value: null }, uNormMap: { value: new THREE.Vector2(1, 0) }, uSnowAdd: { value: 0 }, uBlow: { value: 0 },
   uCloudQ: { value: 0 }, uOrtho: { value: null }, uOrthoOn: { value: 0 },
-  uAurora: { value: 0 }, uStarM: { value: new THREE.Matrix3() }, uLamp: { value: new THREE.Vector4() }, uLampDir: { value: new THREE.Vector3(0, 0, 1) },
+  uAurora: { value: 0 }, uStarM: { value: new THREE.Matrix3() }, uPhobos: { value: new THREE.Vector4(0, -1, 0, 0) }, uDeimos: { value: new THREE.Vector4(0, -1, 0, 0) }, uLamp: { value: new THREE.Vector4() }, uLampDir: { value: new THREE.Vector3(0, 0, 1) },
   uHutA: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] },      // huts as boxes, for their shadows: x, z, cos, sin
   uHutB: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] },      // half length, half depth, floor height, height
 };
@@ -492,12 +496,17 @@ function makeFar() {
   let q = 0;
   for (let j = 0; j < c - 1; j++) for (let i = 0; i < c - 1; i++) { const a = j * c + i, b = a + 1, e = a + c, f = e + 1; idx[q++] = a; idx[q++] = e; idx[q++] = b; idx[q++] = b; idx[q++] = e; idx[q++] = f; }
   const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setIndex(new THREE.BufferAttribute(idx, 1));
+  let fc = null;
+  if (MARS) {          // the Viking colour mosaic, for the plains and the volcano beyond the map
+    fc = farData.col ? new THREE.Texture(farData.col) : new THREE.DataTexture(new Uint8Array([180, 120, 80, 255]), 1, 1);
+    fc.flipY = false; fc.colorSpace = THREE.SRGBColorSpace; fc.minFilter = farData.col ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter; fc.generateMipmaps = !!farData.col; fc.needsUpdate = true;
+  }
   const mat = new THREE.ShaderMaterial({
     vertexShader: HP + SH2.FAR_VS, fragmentShader: HP + SH2.FAR_FS,
-    uniforms: { ...pick('uSun', 'uSunCol', 'uTime', 'uFog', 'uStorm', 'uNoise', 'uSnowAdd'), uFarH: { value: hT }, uFarN: { value: nT }, uFarP: { value: new THREE.Vector4(m.x0, m.cell, n, SIZE) } },
+    uniforms: { ...pick('uSun', 'uSunCol', 'uTime', 'uFog', 'uStorm', 'uNoise', 'uSnowAdd'), uFarH: { value: hT }, uFarN: { value: nT }, uFarP: { value: new THREE.Vector4(m.x0, m.cell, n, SIZE) }, ...(MARS ? { uFarC: { value: fc } } : {}) },
   });
   const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; mesh.renderOrder = -1; scene.add(mesh);
-  camera.far = 110000; camera.updateProjectionMatrix();
+  camera.far = Math.max(110000, -m.x0 * 1.6); camera.updateProjectionMatrix();
   farData = null;
 }
 
@@ -662,7 +671,7 @@ function sunVisible(x, y, z) {   // CPU check, used to light the climber
 function makeSky() {
   const m = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 4), new THREE.ShaderMaterial({
     vertexShader: SH.SKY_VS, fragmentShader: SH.SKY_FS, side: THREE.BackSide, depthWrite: false,
-    uniforms: pick('uSun', 'uSunCol', 'uTime', 'uFog', 'uStorm', 'uNoise', 'uCloud', 'uWind', 'uAurora'),
+    uniforms: pick('uSun', 'uSunCol', 'uTime', 'uFog', 'uStorm', 'uNoise', 'uCloud', 'uWind', 'uAurora', 'uPhobos', 'uDeimos'),
   }));
   m.frustumCulled = false; m.renderOrder = 10; scene.add(m);
 }
@@ -777,7 +786,7 @@ function updateMeadow() {
   const c = grassCenter.value;
   let lo = 1e9;
   for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) lo = Math.min(lo, hBase(c.x + i * 32, c.z + j * 32));
-  for (const m of meadowMeshes) m.visible = lo < 3260;
+  for (const m of meadowMeshes) m.visible = !MARS && lo < 3260;
 }
 function makeGrass() {
   const n = isTouch ? 60000 : 170000, seed = new Float32Array(n * 3), rnd = mulberry(21);
@@ -861,11 +870,11 @@ const fetchBitmap = (url, size) => fetch(url).then((r) => { if (!r.ok) throw new
 // SWISSIMAGE aerial photo, 2 m per pixel (1.3 m on High). Arrives after the game is up and fades in.
 function loadOrtho() {
   const max = renderer.capabilities.maxTextureSize;
-  fetchBitmap('./ortho4k.jpg', isTouch || max < 4096 ? 2048 : 0).then((bm) => { setOrtho(bm, 4); applyGfx(); }).catch(() => {});
+  fetchBitmap(WLD.dir + 'ortho4k.jpg', isTouch || max < 4096 ? 2048 : 0).then((bm) => { setOrtho(bm, 4); applyGfx(); }).catch(() => {});
 }
 let ortho8Asked = false;
 function loadOrtho8() {
-  if (ortho8Asked || isTouch || renderer.capabilities.maxTextureSize < 6144 || (navigator.deviceMemory || 8) < 8) return;
+  if (MARS || ortho8Asked || isTouch || renderer.capabilities.maxTextureSize < 6144 || (navigator.deviceMemory || 8) < 8) return;
   ortho8Asked = true;
   fetchBitmap('./orthoHi.jpg').then((bm) => setOrtho(bm, 8)).catch(() => {});
 }
@@ -873,7 +882,7 @@ function loadOrtho8() {
 // ───────────────────────── real stars ─────────────────────────
 // The Yale Bright Star Catalogue (8,404 stars to magnitude 6.5), brightest first: right ascension, declination, magnitude, colour.
 // The game's sun sits at declination +15°, which is mid August: its right ascension then is about 142°.
-const SUN_RA = 142 * DEG, LAT = 45.98 * DEG;
+const SUN_RA = 142 * DEG, LAT = (MARS ? WLD.lat : 45.98) * DEG;
 let starPts = null;
 function makeStars() {
   import('./stars.js').then((m) => Uint8Array.from(atob(m.STARS), (c) => c.charCodeAt(0)).buffer).then((buf) => {
@@ -892,9 +901,32 @@ function makeStars() {
   }).catch(() => {});
 }
 // Turn the sky to the hour: local sidereal time is the sun's right ascension plus its hour angle.
+// Mars turns about a pole in Cygnus (RA 317.7°, Dec +52.9°), near Deneb: the catalogue is first turned so that pole is up.
+const MARS_POLE = (() => {
+  const a = 317.681 * DEG, d = 52.887 * DEG, Y = new THREE.Vector3(Math.cos(d) * Math.cos(a), Math.sin(d), Math.cos(d) * Math.sin(a));
+  const X = new THREE.Vector3().crossVectors(Y, new THREE.Vector3(0, 1, 0)).normalize(), Z = new THREE.Vector3().crossVectors(X, Y);
+  return new THREE.Matrix3().set(X.x, X.y, X.z, Y.x, Y.y, Y.z, Z.x, Z.y, Z.z);
+})();
+const _hm = new THREE.Matrix3(), _mv = new THREE.Vector3(), _ms = new THREE.Vector3();
 function updateStars() {
   const th = SUN_RA + (S.hour - 12) * 15 * DEG, st = Math.sin(th), ct = Math.cos(th), sp = Math.sin(LAT), cp = Math.cos(LAT);
   U.uStarM.value.set(-st, 0, ct, cp * ct, sp, cp * st, sp * ct, -cp, sp * st);      // rows: east (+x), up (+y), south (+z)
+  if (MARS) {
+    _hm.copy(U.uStarM.value); U.uStarM.value.multiply(MARS_POLE);
+    // Phobos and Deimos: circles in Mars's equator, seen from a point on its surface, so Phobos rises in the west and crosses
+    // the sky in about four hours while Deimos creeps from east to west over more than two sols. Drawn four times life size, as the Moon is.
+    if (!(S.moonT > 1)) S.moonT = moonNow();
+    const hrs = S.moonT * 24.66, O = [cp * ct, sp, cp * st];
+    _ms.copy(U.uSun.value).applyMatrix3(_hm.clone().transpose());          // the sun, in Mars's own frame
+    for (const [u, a, per, l0, r] of [[U.uPhobos, 9376 / 3396, 7.653, 1.3, 11.1], [U.uDeimos, 23463 / 3396, 30.312, 4.1, 6.2]]) {
+      const l = l0 + 2 * Math.PI * ((hrs / per) % 1), mx = a * Math.cos(l), mz = a * Math.sin(l);
+      const along = mx * _ms.x + mz * _ms.z, off2 = a * a - along * along - 0, dark = along < 0 && off2 < 1;          // inside Mars's shadow: eclipsed
+      _mv.set(mx - O[0], -O[1], mz - O[2]);
+      const km = _mv.length() * 3396;
+      _mv.applyMatrix3(_hm).normalize();
+      u.value.set(_mv.x, _mv.y, _mv.z, (dark ? -4 : 4) * r / km);          // a negative size marks an eclipse
+    }
+  }
   if (starPts) starPts.material.uniforms.uStarPx.value = renderer.getPixelRatio() * clamp(innerHeight / 800, 0.85, 1.6);
 }
 
@@ -1011,6 +1043,7 @@ const ECL = 23.44 * DEG, SUN_LON = Math.atan2(Math.sin(SUN_RA) * Math.cos(ECL) +
 const moon = { dir: new THREE.Vector3(0, -1, 0), elong: 0, lit: 0 };
 const moonNow = () => Date.now() / 86400000 - 10957.5;
 function updateMoon(sunU, st, cloud) {
+  if (MARS) { moon.lit = 0; U.uMoon.value.set(0, -1, 0, 0); U.uMoonCol.value.set(0, 0, 0); U.uLight.value.copy(U.uSun.value); return; }          // Phobos and Deimos give no light to speak of
   if (!(S.moonT > 1)) S.moonT = moonNow();                              // a new climb: today's real moon
   const d = S.moonT, sin = Math.sin, cos = Math.cos;
   const Lm = 218.316 + 13.176396 * d, Ls = 280.460 + 0.9856474 * d;
@@ -1148,7 +1181,7 @@ function makeHuts() {
     const p = [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], [x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]];
     quad(p[0], p[1], p[5], p[4], k, g); quad(p[1], p[2], p[6], p[5], k, g); quad(p[2], p[3], p[7], p[6], k, g); quad(p[3], p[0], p[4], p[7], k, g); quad(p[4], p[5], p[6], p[7], k, g); quad(p[3], p[2], p[1], p[0], k, g);
   };
-  const stone = C(0x77726b), glass = C(0x1c2630), wood = C(0x2e2117), white = C(0xe8e6e0), red = C(0xb01818);
+  const stone = C(0x77726b), glass = C(0x1c2630), wood = C(0x2e2117), white = C(0xe8e6e0), red = C(0xb01818), steel = C(0x8d9196), orange = C(0xe8601c), panel = C(0x16233f);
   const hut = (q, o) => {
     // site: the flattest dry footprint near the waypoint, long side along the contour
     let best = null;
@@ -1167,6 +1200,31 @@ function makeHuts() {
     }
     const { cx, cz, yaw, lo, hi } = best, y0 = Math.min(hi - 0.25, lo + 2.2), hw = o.hw, hd = o.hd, top = o.h2 || o.h1, e = 0.6;      // on steep ground the back of the hut is dug into the slope
     M.makeTranslation(cx, y0, cz).multiply(R.makeRotationY(-yaw));
+    if (o.hab) {          // Mars: a white habitat module on legs, an airlock, a solar array, a mast
+      const legH = lo - y0 - 1.2;
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(sx * (hw - 0.6) - 0.16, legH, sz * (hd - 0.5) - 0.16, sx * (hw - 0.6) + 0.16, 0.7, sz * (hd - 0.5) + 0.16, steel);
+      box(-hw, 0.7, -hd, hw, o.h1, hd, o.wall1);
+      box(-hw - 0.08, o.h1, -hd - 0.08, hw + 0.08, o.h1 + 0.3, hd + 0.08, o.roof, 2);
+      box(-hw - 0.03, 1.1, -hd - 0.03, hw + 0.03, 1.45, hd + 0.03, orange);                          // a band of safety orange round it
+      const gs = gradAt(cx, cz), up = gs.x * -Math.sin(yaw) + gs.z * Math.cos(yaw), front = up > 0 ? -1 : 1;
+      const nW = Math.max(1, Math.floor((hw * 2 - 2) / 3));
+      for (const sz of [-1, 1]) for (let i = 0; i < nW; i++) { const x = (i - (nW - 1) / 2) * ((hw * 2 - 2) / nW); if (sz === front && Math.abs(x) < 1.8) continue; box(x - 0.45, 1.9, sz * hd - 0.05, x + 0.45, 2.5, sz * hd + 0.05, glass, 1); }
+      box(-1.3, 0.7, front * hd, 1.3, 2.9, front * (hd + 2.2), o.wall1);                             // airlock
+      box(-0.55, 0.75, front * (hd + 2.2) - 0.02, 0.55, 2.4, front * (hd + 2.2) + 0.06, steel);        // its hatch
+      box(-0.9, Math.min(0, lo - y0), front * (hd + 2.2), 0.9, 0.7, front * (hd + 3.4), steel);       // step
+      if (o.solar) for (const k of [0, 1]) {          // two panels on posts, off the far end
+        const px = hw + 3 + k * 5.2;
+        box(px - 0.08, lo - y0 - 1, -0.08, px + 0.08, 1.5, 0.08, steel);
+        const a = [px - 2.4, 1.3, -hd], b = [px + 2.4, 1.3, -hd], c = [px + 2.4, 2.4, hd], d = [px - 2.4, 2.4, hd];
+        quad(a, b, c, d, panel, 0); quad(d, c, b, a, panel, 0);
+      }
+      const mx = -hw + 0.8;
+      box(mx - 0.06, o.h1, -0.06, mx + 0.06, o.h1 + (o.solar ? 6 : 3.5), 0.06, steel);                // mast
+      box(mx - 0.14, o.h1 + (o.solar ? 6 : 3.5), -0.14, mx + 0.14, o.h1 + (o.solar ? 6 : 3.5) + 0.28, 0.14, orange, 1);      // its beacon
+      U.uHutA.value[huts.length].set(cx, cz, Math.cos(yaw), Math.sin(yaw)); U.uHutB.value[huts.length].set(hw, hd, y0, o.h1 + 0.3);
+      huts.push({ name: q.name, x: cx, z: cz, c: Math.cos(yaw), s: Math.sin(yaw), hw: hw + 0.3, hd: hd + 0.3, y0, top: y0 + o.h1 + 0.3 });
+      return;
+    }
     box(-hw - 0.3, lo - y0 - 1.5, -hd - 0.3, hw + 0.3, 0.35, hd + 0.3, stone);                      // plinth, down to the lowest corner
     box(-hw, 0.35, -hd, hw, o.h1, hd, o.wall1);
     if (o.h2) box(-hw, o.h1, -hd, hw, o.h2, hd, o.wall2);
@@ -1203,9 +1261,22 @@ function makeHuts() {
     U.uHutA.value[huts.length].set(cx, cz, Math.cos(yaw), Math.sin(yaw)); U.uHutB.value[huts.length].set(hw, hd, y0, top + o.rise * 0.55);
     huts.push({ name: q.name, x: cx, z: cz, c: Math.cos(yaw), s: Math.sin(yaw), hw: hw + 0.3, hd: hd + 0.3, y0, top: y0 + top + o.rise });
   };
+  if (MARS) {
+    hut(POI[0], { hab: true, solar: true, hw: 7, hd: 3, h1: 3.6, far: 22, wall1: C(0xe9e7e2), roof: C(0xb9bcc0) });
+    hut(POI[1], { hab: true, solar: true, hw: 5, hd: 2.6, h1: 3.2, far: 18, wall1: C(0xe9e7e2), roof: C(0xb9bcc0) });
+    hut(POI[2], { hab: true, hw: 2.6, hd: 1.8, h1: 2.6, far: 8, wall1: C(0xe2ded6), roof: C(0xb9bcc0) });
+  } else {
   hut(POI[0], { hw: 8, hd: 5, h1: 3.2, h2: 6.2, rise: 2.6, far: 22, wall1: C(0xd6d0c2), wall2: C(0x4a3423), roof: C(0x3b3d42), shutter: C(0x8f1d1d), flag: true });
   hut(POI[1], { hw: 10, hd: 5.5, h1: 3.4, h2: 8.8, rise: 2.8, far: 22, wall1: C(0x8a8580), wall2: C(0x6a665f), roof: C(0x2f3338), shutter: C(0xa32020), flag: true });
   hut(POI[2], { hw: 2.8, hd: 2.0, h1: 2.6, rise: 1.3, far: 6, wall1: C(0x6b4a2c), roof: C(0x3a3a3a), shutter: C(0x3a2a1a) });
+  }
+  if (MARS) {          // the rim: a survey beacon in bands of orange and white
+    const q = POI[3], x = q.x + 2.5, z = q.z + 1.5;
+    M.makeTranslation(x, hAt(x, z) - 0.3, z);
+    for (let i = 0; i < 6; i++) box(-0.08, i * 0.6, -0.08, 0.08, i * 0.6 + 0.6, 0.08, i % 2 ? white : orange);
+    box(-0.22, 3.6, -0.22, 0.22, 3.95, 0.22, orange, 1);
+    for (const a of [0, 2.094, 4.189]) { const ex = Math.sin(a) * 1.4, ez = Math.cos(a) * 1.4; tri([0, 2.2, 0.03], [0, 2.2, -0.03], [ex, -0.3, ez], steel); tri([0.03, 2.2, 0], [-0.03, 2.2, 0], [ex, -0.3, ez], steel); }
+  } else
   // summit cross, a few steps off the highest point
   { const q = POI[3], x = q.x + 2.5, z = q.z + 1.5, iron = C(0x2a2c30);
     M.makeTranslation(x, hAt(x, z) - 0.3, z);
@@ -1338,10 +1409,11 @@ function updateHolds(dt) {
 }
 const _q1 = new THREE.Quaternion(), _v3 = new THREE.Vector3();
 function makeClimber() {
-  Object.assign(climber, buildClimber()); scene.add(climber.group);
-  fpRig = buildHands();
+  Object.assign(climber, buildClimber(MARS)); scene.add(climber.group);
+  fpRig = buildHands(MARS);
+  if (MARS) fpRig.hemi.color.set(0xe2b48a);
   sunLight = new THREE.DirectionalLight(0xffffff, 1); scene.add(sunLight); scene.add(sunLight.target);
-  hemi = new THREE.HemisphereLight(0x9fc4ff, 0x4a4238, 1); scene.add(hemi);
+  hemi = MARS ? new THREE.HemisphereLight(0xe2b48a, 0x5a3a28, 1) : new THREE.HemisphereLight(0x9fc4ff, 0x4a4238, 1); scene.add(hemi);
 }
 
 const anchors = [];
@@ -1355,14 +1427,14 @@ function makeProps(route) {
   const pole = new THREE.CylinderGeometry(0.07, 0.07, 2.4, 6); pole.translate(0, 1.2, 0);
   flagMesh = new THREE.InstancedMesh(pole, new THREE.MeshLambertMaterial({ color: 0xffffff }), route.length);
   const m4 = new THREE.Matrix4(), c = new THREE.Color();
-  route.forEach((p, i) => { m4.makeTranslation(p.x, p.y - 0.2, p.z); flagMesh.setMatrixAt(i, m4); flagMesh.setColorAt(i, c.set(i % 2 ? 0x1f6fd0 : 0xffffff)); });
+  route.forEach((p, i) => { m4.makeTranslation(p.x, p.y - 0.2, p.z); flagMesh.setMatrixAt(i, m4); flagMesh.setColorAt(i, c.set(i % 2 ? (MARS ? 0xff6a14 : 0x1f6fd0) : 0xffffff)); });
   flagMesh.frustumCulled = false; scene.add(flagMesh);
 }
 
 // Hörnli ridge line: straight hut→summit, snapped to the local crest.
 function buildRoute() {
-  const a = meta.pois.hornli, b = meta.pois.summit, out = [];
-  const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz), ux = dx / len, uz = dz / len, n = Math.round(len / 45);
+  const a = MARS ? meta.pois.base : meta.pois.hornli, b = MARS ? meta.pois.rim : meta.pois.summit, out = [];
+  const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz), ux = dx / len, uz = dz / len, n = Math.round(len / (MARS ? 90 : 45));
   for (let i = 1; i < n; i++) {
     const t = i / n, cx = a[0] + dx * t, cz = a[1] + dz * t;
     let best = -1e9, bo = 0;
@@ -1391,7 +1463,7 @@ const S = {
   sunk: false, deep: false, under: false, rap: null,
   tools: false, lamp: false, warnLamp: false, upright: false, tumble: null, risk: 0, slips: 0, warnSlip: -99, slipT: 0, surf: '', grade: '', stance: false, falls: 0, anchorsUsed: 0, done: false, nights: 0, nightSeen: false, summitMs: 0,
   warnYetiTree: -99, tree: null, nearTree: null, treeT: 0, warnTree: -99, near: 0.3, downT: 0, warnDown: -99, faceIn: 0, faceHold: 0, faceYaw: 0, faceSign: 1, warnVI: -99, warnLoose: -99, warnIce: -99, warnNight: false,
-  wx: 'clear', wxTimer: 150, snowAdd: 0, w: { cloud: 0.12, dim: 0, fog: Math.log(1.1e-4), ff: 1 / 2500, snow: 0, wind: 0.2 },
+  wx: 'clear', wxTimer: 150, snowAdd: 0, w: MARS ? { cloud: 0.06, dim: 0, fog: Math.log(4.5e-5), ff: 1 / 11000, snow: 0, wind: 0.2 } : { cloud: 0.12, dim: 0, fog: Math.log(1.1e-4), ff: 1 / 2500, snow: 0, wind: 0.2 },
 };
 // Weather states. fog is ln(density at sea level), ff its falloff per metre: 'sea' is a cloud layer you can climb out of.
 const WX = {
@@ -1401,6 +1473,13 @@ const WX = {
   sea:      { name: 'Cloud sea', cloud: 0.2,  dim: 0.04, fog: Math.log(109),    ff: 1 / 250,  snow: 0, wind: 0.1,  msg: 'Fog is filling the valleys' },
   storm:    { name: 'Snowstorm', cloud: 1,    dim: 0.93, fog: Math.log(0.03),   ff: 1 / 9000, snow: 1, wind: 1,    msg: 'A snowstorm is moving in' },
 };
+if (MARS) Object.assign(WX, {          // dust instead of snow; water-ice fog lying on the plains at dawn
+  clear:    { name: 'Clear',      cloud: 0.06, dim: 0,    fog: Math.log(4.5e-5), ff: 1 / 11000, snow: 0,    wind: 0.2,  msg: 'The dust is settling' },
+  fair:     { name: 'Hazy',       cloud: 0.30, dim: 0.07, fog: Math.log(8.5e-5), ff: 1 / 11000, snow: 0,    wind: 0.35, msg: 'Dust haze is thickening' },
+  overcast: { name: 'Dusty',      cloud: 0.12, dim: 0.35, fog: Math.log(2.4e-4), ff: 1 / 11000, snow: 0.25, wind: 0.55, msg: 'A dusty wind is rising' },
+  sea:      { name: 'Plains fog', cloud: 0.10, dim: 0.03, fog: Math.log(0.8),    ff: 1 / 250,   snow: 0,    wind: 0.1,  msg: 'Water-ice fog is lying on the plains' },
+  storm:    { name: 'Dust storm', cloud: 0.25, dim: 0.85, fog: Math.log(0.014),  ff: 1 / 11000, snow: 1,    wind: 1,    msg: 'A dust storm is rolling in' },
+});
 const WX_ORDER = ['clear', 'fair', 'overcast', 'sea', 'storm'];
 const WX_NEXT = { clear: ['fair', 'fair', 'sea'], fair: ['clear', 'clear', 'overcast'], overcast: ['fair', 'storm', 'storm'], sea: ['clear', 'fair'], storm: ['overcast', 'fair'] };
 function setWeather(k, manual, dur) { S.wx = k; S.wxTimer = dur || (manual ? 400 : 100 + Math.random() * 160); if (manual) S.wxQ.length = 0; wxFill(); toast(WX[k].msg); }
@@ -1496,7 +1575,7 @@ function surfaceAt(x, z, g, slopeDeg) {
   const h = hAt(x, z), gl = Math.hypot(g.x, g.z), inv = 1 / Math.sqrt(1 + gl * gl), slope = 1 - inv, ao = mapAt(x, z, 0), aspect = gl > 0.05 ? -g.z / gl : 0;
   const snowLine = 3080 - 950 * S.snowAdd - g.z * inv * 380 - (1 - ao) * 520;
   const sMax = lerp(0.25, 0.37, sstep(2900, 4300, h)) - 0.07 * aspect + 0.10 * S.snowAdd;
-  surf.snow = h > snowLine && slope < sMax + 0.04 && waterLevelAt(x, z) < h;
+  surf.snow = !MARS && h > snowLine && slope < sMax + 0.04 && waterLevelAt(x, z) < h;
   surf.ice = surf.snow && slopeDeg >= 30;                    // steep snow is hard firn or ice: crampons and axe
   surf.loose = !surf.snow && slopeDeg >= CFG.scrambleDeg && noiseA(x, z, 41) > 0.61;
   return surf;
@@ -1584,7 +1663,7 @@ function updatePlayer(dt) {
     const f = S.fall, sl = Math.atan(gl);
     if (f.slide && slopeDeg >= CFG.climbDeg + 4) f.slide = false;                       // slid over an edge
     const fr = f.slide ? (f.snowy ? 0.24 : 0.52) : 0;
-    f.v = clamp(f.v + 9.8 * (Math.sin(sl) - fr * Math.cos(sl)) * dt, 0, 42);
+    f.v = clamp(f.v + 9.8 * GRAV * (Math.sin(sl) - fr * Math.cos(sl)) * dt, 0, 42);
     const hs = f.v * Math.cos(sl) * dt, y0 = p.y;
     if (gl > 1e-4) { p.x -= (g.x / gl) * hs; p.z -= (g.z / gl) * hs; }
     p.x = clamp(p.x, 30, SIZE - 30); p.z = clamp(p.z, 30, SIZE - 30); p.y = hAt(p.x, p.z);
@@ -1592,7 +1671,7 @@ function updatePlayer(dt) {
     const caught = f.rope && f.path >= f.limit;
     const stopped = f.slide && f.path > 2.5 && (f.v < 1.2 || Math.random() < (S.tools && f.snowy ? 1.8 : f.snowy ? 0.16 : 0.32) * dt);      // dug in, or the axe bit
     if (caught || stopped || slopeDeg < 30 || f.path > 900) {
-      const dmg = f.drop * (f.rope ? 0.3 : f.slide ? 0.6 : 1.25);
+      const dmg = f.drop * (f.rope ? 0.3 : f.slide ? 0.6 : 1.25) * (MARS ? 0.55 : 1);          // on Mars a fall hits a little over a third as hard
       S.health -= dmg; S.fall = null; S.stamina = Math.max(S.stamina, 25);
       if (S.health <= 0) die(`Fatal fall of ${f.drop.toFixed(0)} m. Back to your last anchor.`);
       else { toast(caught ? `The rope caught you after ${f.drop.toFixed(0)} m` : f.slide ? (stopped ? `You stopped yourself after sliding ${f.drop.toFixed(0)} m down` : `You slid ${f.drop.toFixed(0)} m down`) : `You fell ${f.drop.toFixed(0)} m`); flash(0.5); }
@@ -1691,7 +1770,7 @@ function updatePlayer(dt) {
     if (S.nearTree && !isTouch && S.t - S.warnTree > 90) { S.warnTree = S.t; toast('Press C to climb this tree', 2400); }
   }
   S.moveKind = kind; S.moving = il > 0.1;
-  const altF = 1 - 0.45 * sstep(2600, 4500, p.y);
+  const altF = MARS ? 1 : 1 - 0.45 * sstep(2600, 4500, p.y);          // on Mars the suit carries the air
   const nearAnchor = lastAnchor() && lastAnchor().distanceTo(p) < 4;
   let dSt = 0;
   if (S.moving) {
@@ -1780,7 +1859,7 @@ function updatePlayer(dt) {
       if (S.health <= 0) die('You sank and drowned. Back to your last anchor.');
     } else p.y = Math.max(ground, lerp(p.y, wl - 1.42, Math.min(1, dt * 5)));
   } else if (S.air) {
-    S.vy -= 19 * dt; p.y += S.vy * dt;
+    S.vy -= 19 * GRAV * dt; p.y += S.vy * dt;
     if (p.y <= ground) {
       const hit = -S.vy; p.y = ground; S.air = false; S.vy = 0;
       if (hit > 12) { S.health -= (hit - 12) * 5; flash(0.4); if (S.health <= 0) die('That landing was too hard. Back to your last anchor.'); else toast('Hard landing'); }
@@ -1798,10 +1877,10 @@ function updatePlayer(dt) {
   if (U.uSun.value.y > 0.1) S.warnLamp = false;
   else if (U.uSun.value.y < 0.0 && !S.lamp && !S.warnLamp) { S.warnLamp = true; toast(isTouch ? 'It is getting dark. Tap Lamp for your headlamp.' : 'It is getting dark. J switches your headlamp on.', 4200); }
   if (night && S.summited && !S.done) S.nightSeen = true;
-  if (night && !inHut && p.y > 2400) {
+  if (night && !inHut && (MARS || p.y > 2400)) {
     S.health -= 0.55 * (1 + storm) * dt;
-    if (!S.warnNight) { S.warnNight = true; toast(isTouch ? 'Night. The cold is draining you: get to a hut.' : 'Night. The cold is draining you: get to a hut and bivouac (B).', 4600); }
-    if (S.health <= 0) die('You froze in the night. Back to your last anchor.');
+    if (!S.warnNight) { S.warnNight = true; toast(MARS ? (isTouch ? 'Night: −80 °C. Your suit heater is draining you: get to a shelter.' : 'Night: −80 °C. Your suit heater is draining you: get to a shelter and rest (B).') : isTouch ? 'Night. The cold is draining you: get to a hut.' : 'Night. The cold is draining you: get to a hut and bivouac (B).', 4600); }
+    if (S.health <= 0) die(MARS ? 'Your suit heater gave out in the night. Back to your last anchor.' : 'You froze in the night. Back to your last anchor.');
   } else if (!night) S.warnNight = false;
   // huts restock, summit ends the route
   for (const q of POI) {
@@ -1809,11 +1888,12 @@ function updatePlayer(dt) {
     if (q.hut && d < 30 && S.anchorsLeft < CFG.anchors) { S.anchorsLeft = CFG.anchors; S.respawn.copy(p); S.safe.copy(p); }
     if (q.summit && d < 14 && !S.summited) {
       S.summited = true; S.summitMs = S.playMs; S.respawn.copy(p);
-      showCard('Gipfel · 4 476 m', 'Summit', `You stood on top of the Matterhorn after ${fmtTime(S.summitMs)}. That is half the climb: now get back down to the Hörnli hut before dark. The rope (${isTouch ? 'Rope button' : 'R'}) gets you down the steep steps.`, 'Start down');
+      if (MARS) showCard(`Rim · ${Math.round(q.y).toLocaleString('en').replace(',', ' ')} m`, 'Top of the escarpment', `You climbed the Olympus Mons escarpment in ${fmtTime(S.summitMs)}: ${Math.round(q.y - POI[0].y).toLocaleString('en').replace(',', ' ')} m up from the plains. Behind you the volcano keeps rising, gently, for another 250 km to the caldera at 21 km. Now get back down to the supply depot before the night cold.`, 'Start down');
+      else showCard('Gipfel · 4 476 m', 'Summit', `You stood on top of the Matterhorn after ${fmtTime(S.summitMs)}. That is half the climb: now get back down to the Hörnli hut before dark. The rope (${isTouch ? 'Rope button' : 'R'}) gets you down the steep steps.`, 'Start down');
     }
     if (q === POI[1] && S.summited && !S.done && d < 30) {
       S.done = true; const ms = S.playMs;
-      showCard('Hörnlihütte · 3 260 m', 'Down safe', `Up and back in ${fmtTime(ms)} (summit after ${fmtTime(S.summitMs)}). Falls: ${S.falls}. Anchors placed: ${S.anchorsUsed}. Back before dark: ${S.nightSeen || S.nights ? 'no' : 'yes'}${S.nights ? `, after ${S.nights} night${S.nights > 1 ? 's' : ''} in a hut` : ''}.`, 'Keep exploring');
+      showCard(MARS ? `${POI[1].name} · ${Math.round(POI[1].y).toLocaleString('en').replace(',', ' ')} m` : 'Hörnlihütte · 3 260 m', 'Down safe', `Up and back in ${fmtTime(ms)} (summit after ${fmtTime(S.summitMs)}). Falls: ${S.falls}. Anchors placed: ${S.anchorsUsed}. Back before dark: ${S.nightSeen || S.nights ? 'no' : 'yes'}${S.nights ? `, after ${S.nights} night${S.nights > 1 ? 's' : ''} in a hut` : ''}.`, 'Keep exploring');
     }
   }
 }
@@ -1867,6 +1947,13 @@ function keepOff(v, min) {
 function updateCamera(dt) {
   const p = S.pos;
   if (S.mode === 'title') {
+    if (MARS) {          // swing along the foot of the escarpment, looking up the face
+      const P = meta.pois, a = S.orbit, cx = (P.base[0] + P.rim[0]) / 2, cz = (P.base[1] + P.rim[1]) / 2;
+      camera.position.set(cx - 7200 + Math.sin(a) * 2600, 2300 + Math.sin(a * 0.7) * 400, cz - 7200 - Math.sin(a) * 2600);
+      camera.position.y = Math.max(camera.position.y, hAt(camera.position.x, camera.position.z) + 300);
+      camera.lookAt(cx + 600, 2900, cz + 600);
+      return;
+    }
     const s = meta.pois.summit, a = S.orbit, R = 2500;
     camera.position.set(s[0] + 500 + Math.sin(a) * R, 3650 + Math.sin(a * 0.7) * 150, s[1] - 500 + Math.cos(a) * R * 0.8 - 700);
     camera.position.y = Math.max(camera.position.y, hAt(camera.position.x, camera.position.z) + 120);
@@ -2065,7 +2152,7 @@ function updateWanderers(dt, u, st) {
   }
   // northern lights: a storm strong enough to reach Zermatt comes on about one night in twelve, for a couple of hours around midnight
   const hp = (S.hour + 12) % 24, id = Math.round(S.moonT - hp / 24);                         // the same number from noon to noon
-  const on = S.auroraForce || rh21(id, 777) < 0.08;
+  const on = !MARS && (S.auroraForce || rh21(id, 777) < 0.08);
   U.uAurora.value = on ? Math.exp(-Math.pow((hp - (10.3 + 3.5 * rh21(id, 5))) / 1.4, 2)) * (0.65 + 0.35 * rh21(id, 9)) : 0;
   if (U.uAurora.value > 0.4 && u < -0.15 && st < 0.3 && S.mode === 'play' && S.auroraTold !== id) { S.auroraTold = id; toast('Northern lights! A rare solar storm glows red and green low in the north.', 6500); }
 }
@@ -2079,17 +2166,18 @@ function updateSky(dt) {
     if (S.mode === 'title') rate = 0;
     S.hour = (S.hour + rate * dt + 24) % 24; S.moonT += rate * dt / 24;
   }
-  const lat = 45.98 * DEG, dec = 15 * DEG, w = (S.hour - 12) * 15 * DEG;
+  const lat = (MARS ? WLD.lat : 45.98) * DEG, dec = 15 * DEG, w = (S.hour - 12) * 15 * DEG;
   const e = -Math.cos(dec) * Math.sin(w), n = Math.cos(lat) * Math.sin(dec) - Math.sin(lat) * Math.cos(dec) * Math.cos(w), u = Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * Math.cos(dec) * Math.cos(w);
   U.uSun.value.set(e, u, -n).normalize();
   const W = S.w, T = WX[S.wx], kw = Math.min(1, dt * 0.22);
   for (const key in W) W[key] = lerp(W[key], T[key], kw);
   if (S.mode !== 'title') { S.wxTimer -= dt * wxSpeed(); if (S.wxTimer <= 0) { wxFill(); const n = S.wxQ.shift(); setWeather(n.k, false, n.d); } }
   // fresh snow builds up in a storm and melts back in the sun
-  S.snowAdd = clamp(S.snowAdd + dt * (W.snow > 0.6 ? 1 / 140 : -(0.3 + Math.max(0, u)) / 500), 0, 1);
+  S.snowAdd = MARS ? 0 : clamp(S.snowAdd + dt * (W.snow > 0.6 ? 1 / 140 : -(0.3 + Math.max(0, u)) / 500), 0, 1);
   U.uSnowAdd.value = S.snowAdd;
   const st = W.dim, day = sstep(-0.06, 0.08, u), warm = Math.pow(sstep(0, 0.6, u), 0.8), I = 3.3 * day * (1 - 0.9 * st);
-  U.uSunCol.value.set(I, I * lerp(0.36, 0.95, warm), I * lerp(0.12, 0.86, warm));
+  if (MARS) U.uSunCol.value.set(I * 0.92, I * lerp(0.80, 0.88, warm), I * lerp(0.70, 0.80, warm));          // thin air: a whiter sun, even low down
+  else U.uSunCol.value.set(I, I * lerp(0.36, 0.95, warm), I * lerp(0.12, 0.86, warm));
   U.uStorm.value = st;
   U.uFog.value.set(Math.exp(W.fog) * (1 + W.snow * (0.9 * S.gust + 0.3 * Math.sin(S.t * 0.23) * Math.sin(S.t * 0.071))), W.ff);      // in a storm the murk thickens with every gust
   U.uCloud.value = W.cloud;
@@ -2110,7 +2198,7 @@ function updateSky(dt) {
     sunLight.color.setRGB(U.uSunCol.value.x + mc.x, U.uSunCol.value.y + mc.y, U.uSunCol.value.z + mc.z); sunLight.intensity = vis * 0.9;
     hemi.intensity = 0.25 + 1.3 * day * (1 - 0.5 * st) + 0.3 * U.uMoon.value.w;
   }
-  wind.set(0.03 + 0.10 * sstep(2500, 4400, camera.position.y) + 0.45 * Math.max(0, W.wind - 0.2) + 0.5 * S.gust);
+  wind.set(0.03 + 0.10 * (MARS ? 0.5 : sstep(2500, 4400, camera.position.y)) + 0.45 * Math.max(0, W.wind - 0.2) + 0.5 * S.gust);
 }
 
 const wind = {
@@ -2564,12 +2652,12 @@ function gpsBase() {                                 // shaded relief with conto
     let r, g, b;
     if (lakeId[k]) { r = 122; g = 178; b = 224; }
     else {
-      const snow = h > 3050 && slope < 0.9;
-      if (snow) { r = 244; g = 248; b = 252; } else if (slope > 0.85 || h > 2750) { r = 214; g = 206; b = 194; } else if (maps[k * 3 + 2] > 100) { r = 176; g = 207; b = 148; } else { r = 227; g = 231; b = 190; }
+      const snow = !MARS && h > 3050 && slope < 0.9;
+      if (MARS) { if (slope > 0.85) { r = 170; g = 120; b = 92; } else { r = 226; g = 182; b = 140; } } else if (snow) { r = 244; g = 248; b = 252; } else if (slope > 0.85 || h > 2750) { r = 214; g = 206; b = 194; } else if (maps[k * 3 + 2] > 100) { r = 176; g = 207; b = 148; } else { r = 227; g = 231; b = 190; }
       const f = 0.5 + 0.62 * clamp((-sx * lx + ly - sz * lz) / Math.sqrt(1 + slope * slope), 0, 1); r *= f; g *= f; b *= f;
-      const c = Math.floor(h / 50), cr = Math.floor(H[k + step] / 50), cd = Math.floor(H[k + G * step] / 50);
-      if (c !== cr || c !== cd) {                    // contour every 50 m, heavier every 200 m; blue on snow, brown elsewhere
-        const a = Math.max(c, cr, cd) % 4 === 0 ? 0.6 : 0.3, cr0 = snow ? 60 : 128, cg0 = snow ? 120 : 84, cb0 = snow ? 190 : 46;
+      const ci = MARS ? 100 : 50, c = Math.floor(h / ci), cr = Math.floor(H[k + step] / ci), cd = Math.floor(H[k + G * step] / ci);
+      if (c !== cr || c !== cd) {                    // contour every 50 m, heavier every 200 m; blue on snow, brown elsewhere (Mars: 100 m and 500 m)
+        const a = (((Math.max(c, cr, cd) % (MARS ? 5 : 4)) + (MARS ? 5 : 4)) % (MARS ? 5 : 4)) === 0 ? 0.6 : 0.3, cr0 = snow ? 60 : 128, cg0 = snow ? 120 : 84, cb0 = snow ? 190 : 46;
         r += (cr0 - r) * a; g += (cg0 - g) * a; b += (cb0 - b) * a;
       }
     }
@@ -2589,7 +2677,7 @@ function updateGPS() {
   if (!gps.base) gps.base = gpsBase();
   const cv = $('gpsMap'), ctx = gps.ctx || (gps.ctx = cv.getContext('2d')), W = cv.width, u = W / 320;      // u: one CSS pixel
   const p = S.mode === 'fly' ? S.flyPos : S.pos, yaw = S.mode === 'play' && !S.fp ? S.heading : S.yaw;
-  const span = GPS_SPAN[gps.zoom], x0 = clamp(p.x - span / 2, 0, SIZE - span), z0 = clamp(p.z - span / 2, 0, SIZE - span), k = W / span, bn = gps.base.width / SIZE;
+  const span = Math.min(GPS_SPAN[gps.zoom] * (gps.zoom === 3 ? SIZE / 8000 : 1), SIZE), x0 = clamp(p.x - span / 2, 0, SIZE - span), z0 = clamp(p.z - span / 2, 0, SIZE - span), k = W / span, bn = gps.base.width / SIZE;
   const X = (x) => (x - x0) * k, Z = (z) => (z - z0) * k;
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(gps.base, x0 * bn, z0 * bn, span * bn, span * bn, 0, 0, W, W);
@@ -2643,22 +2731,33 @@ function updateGPS() {
   const fmt = (v) => v.toFixed(0).replace(/(\d{3})(\d{3})$/, ' $1 $2');
   const brg = ((Math.atan2(Math.sin(yaw), -Math.cos(yaw)) / DEG) + 360) % 360, sm = POI[3], ds = Math.hypot(sm.x - p.x, sm.z - p.z), dy = sm.y - p.y;
   $('gpsPlace').textContent = placeName();
-  $('gpsCoord').textContent = `${fmt(meta.E0 + p.x)} / ${fmt(meta.Ntop - p.z)}`;
+  $('gpsCoord').textContent = coordText(p);
   $('gpsAlt').textContent = `${Math.round(p.y)} m`;
   $('gpsHead').textContent = `${['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(brg / 45) % 8]} ${String(Math.round(brg) % 360).padStart(3, '0')}°`;
-  $('gpsNext').textContent = `Summit ${fmtDist(ds)} · ${dy >= 0 ? '+' : '−'}${Math.abs(Math.round(dy))} m`;
+  $('gpsNext').textContent = `${MARS ? 'Rim' : 'Summit'} ${fmtDist(ds)} · ${dy >= 0 ? '+' : '−'}${Math.abs(Math.round(dy))} m`;
   $('gpsLen').textContent = `Track ${fmtDist(track.len)}`;
 }
 
 // ───────────────────────── HUD ─────────────────────────
 const SIGN = { walk: ['Wanderweg', 'T1', 'walk'], scramble: ['Bergweg', 'T4 · hands on', 'scramble'], steep: ['Bergweg', 'T4 · on foot', 'scramble'], climb: ['Alpine Route', 'AD', 'climb'], fall: ['Falling', '!', 'climb'], swim: ['Swimming', '4 °C', 'climb'], sink: ['Sinking', '!', 'climb'], ice: ['Firn & ice', 'crampons', 'climb'], rappel: ['Abseil', '50 m rope', 'climb'], tree: ['Tree', '', 'scramble'] };
+if (MARS) Object.assign(SIGN, { walk: ['Open ground', 'easy', 'walk'], scramble: ['Talus', 'hands on', 'scramble'], steep: ['Talus', 'steep', 'scramble'], climb: ['Lava cliff', 'climb', 'climb'] });
 function flash(a) { const el = $('flash'); el.style.transition = 'none'; el.style.opacity = a; requestAnimationFrame(() => { el.style.transition = 'opacity 1.2s'; el.style.opacity = 0; }); }
+// where you are: Swiss grid on Earth, latitude and longitude on Mars
+function coordText(p) {
+  if (MARS) {
+    const g = meta.geo, lat = g.lat - ((p.z - SIZE / 2) / g.R) / DEG, lon = g.lon + ((p.x - SIZE / 2) / (g.R * Math.cos(lat * DEG))) / DEG;
+    return `${lat.toFixed(3)}° N  ${(-lon).toFixed(3)}° W`;
+  }
+  const f = (v) => v.toFixed(0).replace(/(\d{3})(\d{3})$/, ' $1 $2');
+  return `${f(meta.E0 + p.x)} / ${f(meta.Ntop - p.z)}`;
+}
 function placeName() {
   const p = S.mode === 'fly' ? S.flyPos : S.pos;
   let best = null, bd = 1e9;
   for (const q of POI) { const d = Math.hypot(q.x - p.x, q.z - p.z); if (d < q.r && d < bd) { bd = d; best = q.name; } }
   if (best) return best;
   if (S.mode === 'fly') return 'Drone view';
+  if (MARS) { const sl = S.slopeDeg; return sl > 48 ? 'Lava cliff' : p.y < -800 ? 'Amazonis plains' : p.y > 6250 ? 'Escarpment rim' : sl > 25 ? 'Escarpment face' : 'Lava bench'; }
   const sn = p.y > 3150, sl = S.slopeDeg;
   if (S.deep) return 'Open water';
   if (mapAt(p.x, p.z, 1) > 0.3) return 'Lake shore';
@@ -2670,7 +2769,7 @@ function updateHUD() {
   const p = S.mode === 'fly' ? S.flyPos : S.pos;
   $('alt').textContent = Math.round(p.y).toLocaleString('en').replace(',', ' ');
   $('place').textContent = placeName();
-  $('coords').textContent = `${(meta.E0 + p.x).toFixed(0).replace(/(\d{3})(\d{3})$/, " $1 $2")} / ${(meta.Ntop - p.z).toFixed(0).replace(/(\d{3})(\d{3})$/, " $1 $2")}`;
+  $('coords').textContent = coordText(p);
   const hh = Math.floor(S.hour), mm = Math.floor((S.hour - hh) * 60);
   $('clock').textContent = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
   $('wx').textContent = WX[S.wx].name + (U.uSun.value.y < -0.05 ? ' · night' : '');
@@ -2694,6 +2793,7 @@ function updateHUD() {
     }
     y.el.style.opacity = show ? 1 : 0;
   }
+  if (MARS) updateVisor(p);
   // waypoint tags
   const w = innerWidth, h = innerHeight;
   let prevY = -1e9, prevX = -1e9;
@@ -2713,6 +2813,77 @@ function updateHUD() {
     const dy = q.y - p.y;
     q.el.lastElementChild.textContent = `${dist >= 1000 ? (dist / 1000).toFixed(1) + ' km' : Math.round(dist / 10) * 10 + ' m'} · ${dy >= 0 ? '+' : '−'}${Math.abs(Math.round(dy))} m`;
   }
+}
+
+// ───────────────────────── helmet visor (Mars) ─────────────────────────
+// On Mars the GPS is projected on the inside of the helmet: a compass tape across the top, a marker over the next
+// stop on the route (or an arrow at the edge when it is out of view), the next pole ahead, and the map as a disc in the corner.
+const visor = { ctx: null, tgt: null };
+const _vd = new THREE.Vector3();
+function visorTarget(p) {          // the next stop up the route; from the rim, back down to base camp
+  let ir = 0, bd = 1e18;
+  for (let i = 0; i < ROUTE.length; i++) { const q = ROUTE[i], d = (q.x - p.x) ** 2 + (q.z - p.z) ** 2; if (d < bd) { bd = d; ir = i; } }
+  const atRim = Math.hypot(POI[3].x - p.x, POI[3].z - p.z) < 80;
+  let tgt = atRim ? POI[0] : POI[3];
+  if (!atRim) for (const q of [POI[1], POI[2], POI[3]]) if (q.y > p.y + 25) { tgt = q; break; }
+  const ia = Math.min(ROUTE.length - 1, ir + (atRim ? -2 : 2)), ra = ROUTE[Math.max(0, ia)];
+  return { tgt, pole: ra };
+}
+function visorPlace(el, x, y, z, w, h, edge) {          // screen position of a point in the world; null when behind or off screen
+  _v2.set(x, y, z).project(camera);
+  const behind = _v2.z > 1, sx = (_v2.x * 0.5 + 0.5) * w, sy = (-_v2.y * 0.5 + 0.5) * h;
+  const on = !behind && sx > 40 && sx < w - 40 && sy > 70 && sy < h - 60;
+  if (on) { el.style.transform = `translate(${sx.toFixed(0)}px, ${sy.toFixed(0)}px)`; el.style.opacity = 1; }
+  else el.style.opacity = 0;
+  if (edge) {
+    if (on) edge.style.opacity = 0;
+    else {          // an arrow on an ellipse round the middle of the view, pointing the way to turn
+      let ax = _v2.x, ay = _v2.y; if (behind) { ax = -ax; ay = -ay; }
+      if (Math.abs(ax) < 1e-3 && Math.abs(ay) < 1e-3) ax = 1;
+      const a = Math.atan2(-ay * h, ax * w), rx = w * 0.40, ry = h * 0.36;
+      edge.style.transform = `translate(${(w / 2 + Math.cos(a) * rx).toFixed(0)}px, ${(h / 2 + Math.sin(a) * ry).toFixed(0)}px) rotate(${(a * 180 / Math.PI).toFixed(1)}deg)`;
+      edge.style.opacity = 1;
+    }
+  }
+  return on;
+}
+function updateVisor(p) {
+  if (!gps.on || !ROUTE.length || S.mode === 'title') return;
+  const w = innerWidth, h = innerHeight, { tgt, pole } = visorTarget(p);
+  const dist = Math.hypot(tgt.x - p.x, tgt.z - p.z), dy = tgt.y - p.y;
+  const sign = (v) => `${v >= 0 ? '+' : '−'}${Math.abs(Math.round(v)).toLocaleString('en').replace(',', ' ')} m`;
+  visorPlace($('vMark'), tgt.x, tgt.y + 8, tgt.z, w, h, $('vEdge'));
+  $('vMark').children[1].textContent = tgt.name; $('vMark').children[2].textContent = `${fmtDist(dist)} · ${sign(dy)}`;
+  $('vEdge').firstElementChild.textContent = tgt.name;
+  const py = hAt(pole.x, pole.z), pd = Math.hypot(pole.x - p.x, pole.z - p.z);
+  if (pd > 12) { visorPlace($('vRoute'), pole.x, py + 2.6, pole.z, w, h); $('vRoute').lastElementChild.textContent = `${Math.round(pd)} m`; } else $('vRoute').style.opacity = 0;
+  // compass tape
+  const cv = $('vTape'), ctx = visor.ctx || (visor.ctx = cv.getContext('2d')), W = cv.width, H = cv.height, u = W / 520;
+  camera.getWorldDirection(_vd);
+  const brg = ((Math.atan2(_vd.x, -_vd.z) / DEG) + 360) % 360, tb = ((Math.atan2(tgt.x - p.x, -(tgt.z - p.z)) / DEG) + 360) % 360;
+  const span = 120, px = W / span, X = (b) => W / 2 + (((b - brg + 540) % 360) - 180) * px;
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = ctx.fillStyle = 'rgba(140,255,230,.92)'; ctx.shadowColor = 'rgba(80,255,220,.7)'; ctx.shadowBlur = 6 * u;
+  ctx.lineWidth = 1.4 * u; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+  ctx.beginPath(); ctx.moveTo(0, 30 * u); ctx.lineTo(W, 30 * u); ctx.globalAlpha = 0.35; ctx.stroke(); ctx.globalAlpha = 1;
+  for (let b = Math.ceil((brg - span / 2) / 5) * 5; b <= brg + span / 2; b += 5) {
+    const x = X(b), bb = ((b % 360) + 360) % 360, big = bb % 45 === 0, mid = bb % 15 === 0;
+    ctx.globalAlpha = Math.max(0, 1 - Math.abs(x - W / 2) / (W / 2)) ** 0.6;
+    ctx.beginPath(); ctx.moveTo(x, 30 * u); ctx.lineTo(x, 30 * u - (big ? 12 : mid ? 8 : 4) * u); ctx.stroke();
+    if (big) { ctx.font = `700 ${15 * u}px "Barlow Condensed", sans-serif`; ctx.fillText(['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][bb / 45], x, 13 * u); }
+    else if (mid) { ctx.font = `600 ${11 * u}px "Barlow Condensed", sans-serif`; ctx.fillText(String(bb).padStart(3, '0'), x, 14 * u); }
+  }
+  ctx.globalAlpha = 1;
+  // the bearing to the next stop: a diamond on the tape, or a caret at its end
+  const off = ((tb - brg + 540) % 360) - 180;
+  ctx.fillStyle = '#ffb347'; ctx.shadowColor = 'rgba(255,150,40,.8)';
+  if (Math.abs(off) <= span / 2 - 4) { const x = X(tb); ctx.beginPath(); ctx.moveTo(x, 33 * u); ctx.lineTo(x + 6 * u, 40 * u); ctx.lineTo(x, 47 * u); ctx.lineTo(x - 6 * u, 40 * u); ctx.closePath(); ctx.fill(); }
+  else { const s = Math.sign(off), x = s > 0 ? W - 8 * u : 8 * u; ctx.beginPath(); ctx.moveTo(x + s * 6 * u, 40 * u); ctx.lineTo(x - s * 4 * u, 33 * u); ctx.lineTo(x - s * 4 * u, 47 * u); ctx.closePath(); ctx.fill(); }
+  ctx.fillStyle = 'rgba(140,255,230,.95)'; ctx.shadowColor = 'rgba(80,255,220,.7)';
+  ctx.beginPath(); ctx.moveTo(W / 2, 31 * u); ctx.lineTo(W / 2 + 5 * u, 38 * u); ctx.lineTo(W / 2 - 5 * u, 38 * u); ctx.closePath(); ctx.fill();
+  ctx.font = `700 ${14 * u}px "Barlow Condensed", sans-serif`; ctx.fillText(String(Math.round(brg) % 360).padStart(3, '0') + '°', W / 2, 54 * u);
+  $('vRead').children[0].textContent = `Next · ${tgt.name}`;
+  $('vRead').children[1].textContent = `Alt ${sign(p.y).replace('+', '')} · ${coordText(p)}`;
 }
 
 // ───────────────────────── settings, pause, saved climb ─────────────────────────
@@ -2771,7 +2942,7 @@ function setPause(on) {
   }
 }
 
-const SAVE_KEY = 'mh-climb-v1';
+const SAVE_KEY = WID === 'matterhorn' ? 'mh-climb-v1' : `mh-climb-${WID}-v1`;          // each world keeps its own climb
 const newDay = (n) => ({ n, up: 0, down: 0, dist: 0, hi: 0, falls0: S.falls, placed: 0, back: 0, ms: 0 });
 function saveGame() {
   if (S.mode === 'title' || !S.started) return false;
@@ -2806,8 +2977,8 @@ function restoreGame(d) {
   S.summited = !!d.summited; S.done = !!d.done; S.falls = d.falls | 0; S.anchorsUsed = d.anchorsUsed | 0; S.anchorsBack = d.anchorsBack | 0; S.nights = d.nights | 0; S.nightSeen = !!d.nightSeen; S.summitMs = +d.summitMs || 0; S.playMs = +d.playMs || 0;
   S.tools = !!d.tools; $('bAxe').classList.toggle('active', S.tools); S.upright = !!d.upright; $('bGait').classList.toggle('active', S.upright); S.lamp = !!d.lamp; $('bLamp').classList.toggle('active', S.lamp); S.moonT = +d.moon || 0; S.tumble = null; S.fp = !!d.fp;
   S.day = d.day && d.day.n ? d.day : newDay(1);
-  if (d.yeti) { yeti.pos.set(d.yeti[0], hAt(d.yeti[0], d.yeti[1]), d.yeti[1]); yeti.placed = true; yeti.state = 'wander'; yeti.fall = null; yeti.stun = 0; yeti.cool = clamp(d.yeti[2] || 0, 25, 120); yeti.tx = yeti.pos.x; yeti.tz = yeti.pos.z; }
-  else yetiPlace(POI[1].x, POI[1].z, 200, 650);
+  if (d.yeti && !MARS) { yeti.pos.set(d.yeti[0], hAt(d.yeti[0], d.yeti[1]), d.yeti[1]); yeti.placed = true; yeti.state = 'wander'; yeti.fall = null; yeti.stun = 0; yeti.cool = clamp(d.yeti[2] || 0, 25, 120); yeti.tx = yeti.pos.x; yeti.tz = yeti.pos.z; }
+  else if (!MARS) yetiPlace(POI[1].x, POI[1].z, 200, 650);
   if (d.track && Array.isArray(d.track.pts) && track.mesh) {
     const q = d.track.pts, P = track.pts; P.length = 0;
     for (let i = 0; i + 3 < q.length && P.length < TRACK_MAX - 8; i += 4) P.push({ x: q[i] / 10, y: q[i + 1] / 10, z: q[i + 2] / 10, brk: !!q[i + 3] });
@@ -2875,7 +3046,7 @@ function updateHazards(dt) {
   }
   const open = !inHut && !S.fall && !S.rap && !S.tree && !S.deep;
   // gusts: they shove you about on easy ground and tear at your grip on a wall
-  const blow = clamp((W.wind - 0.4) / 0.6, 0, 1) * (0.3 + 0.7 * sstep(2700, 3900, p.y));
+  const blow = clamp((W.wind - 0.4) / 0.6, 0, 1) * (MARS ? 0.55 : 0.3 + 0.7 * sstep(2700, 3900, p.y));          // thin air: Martian wind pushes less
   S.gustT -= dt;
   if (S.gustT <= 0) {
     if (blow > 0.1) { S.gustDur = S.gustLeft = 1.6 + Math.random() * 1.8; S.gustAmp = blow * (0.6 + 0.4 * Math.random()); S.gustDir = Math.atan2(U.uWind.value.x, U.uWind.value.y) + (Math.random() - 0.5) * 0.9; S.gustT = S.gustDur + 5 + Math.random() * 9; }
@@ -2893,7 +3064,7 @@ function updateHazards(dt) {
   }
   // verglas: a storm glazes the high rock with ice, and the sun takes its time melting it
   const sunUp = U.uSun.value.y > 0.05;
-  S.verglas = clamp(S.verglas + dt * (W.snow > 0.6 ? 1 / 90 : -(sunUp ? 1 : 0.15) / (150 + 300 * W.dim)), 0, 1);
+  S.verglas = MARS ? 0 : clamp(S.verglas + dt * (W.snow > 0.6 ? 1 / 90 : -(sunUp ? 1 : 0.15) / (150 + 300 * W.dim)), 0, 1);
   S.verg = S.verglas > 0.3 && p.y > 3000 && open && !S.air && (kind === 'climb' || ((kind === 'scramble' || kind === 'steep') && S.slopeDeg >= 38)) && S.surf !== 'snow' && S.surf !== 'ice';
   if (S.verg && !S.tools) {
     if (S.t - S.warnVerg > 25) { S.warnVerg = S.t; toast(isTouch ? 'Verglas: the storm has glazed the rock with ice. Tap Axe for crampons, or wait for the sun.' : 'Verglas: the storm has glazed the rock with ice. Crampons on (X), or wait for the sun.', 4600); }
@@ -2901,7 +3072,7 @@ function updateHazards(dt) {
     if (S.iceT > 2.2) { S.iceT = 0; startFall(roped() ? 'Your boot skated off the verglas!' : 'Your boot skated off the verglas, and there is no rope!'); }
   } else S.iceT = Math.max(0, S.iceT - dt * 0.5);
   // lightning: in a storm the high ridge is the wrong place to be, and a drawn ice axe is a lightning rod
-  if (W.snow > 0.6) {
+  if (!MARS && W.snow > 0.6) {
     const high = p.y > 3700 && !inHut;
     const b0 = S.buzz; S.buzz = clamp(S.buzz + (high ? dt : -2 * dt), 0, 60);
     if (high && b0 < 10 && S.buzz >= 10) toast('Thunder close by. Up here you are the highest thing around: get down, or into a hut.', 5200);
@@ -2970,7 +3141,7 @@ function updateSound(dt) {
     S.stride = stride;
     if (S.moving && !S.air && !S.fall) {
       const snowy = S.surf === 'snow' || S.surf === 'ice';
-      const surface = k === 'swim' || k === 'sink' ? 'water' : k === 'tree' ? 'bark' : k === 'rappel' ? 'rope' : snowy ? (S.tools ? 'crampon' : 'snow') : S.tools ? 'scratch' : k === 'walk' && S.pos.y < 2750 && S.slopeDeg < 28 ? 'grass' : 'rock';
+      const surface = k === 'swim' || k === 'sink' ? 'water' : k === 'tree' ? 'bark' : k === 'rappel' ? 'rope' : snowy ? (S.tools ? 'crampon' : 'snow') : S.tools ? 'scratch' : k === 'walk' && !MARS && S.pos.y < 2750 && S.slopeDeg < 28 ? 'grass' : 'rock';
       sfx.step(surface, S.sprinting ? 1.5 : k === 'climb' || k === 'tree' ? 0.6 : 1);
     }
   }
@@ -3098,8 +3269,8 @@ function startGame(saved) {
   if (saved) { restoreGame(saved); toast(`Climb resumed: day ${S.day.n}, ${fmtHM(S.hour)}`, 4200); return; }
   const s = POI[0]; teleport([s.x + 8, s.z + 8], [POI[3].x, POI[3].z]);
   S.day = newDay(1); S.dayPrev.copy(S.pos);
-  yetiPlace(POI[1].x, POI[1].z, 200, 650);
-  toast('Follow the blue and white poles from the Hörnli hut to the summit', 5200);
+  if (!MARS) yetiPlace(POI[1].x, POI[1].z, 200, 650);
+  toast(MARS ? 'Follow the orange and white marker poles from base camp up the escarpment to the rim' : 'Follow the blue and white poles from the Hörnli hut to the summit', 5200);
   saveGame();
 }
 
@@ -3147,7 +3318,7 @@ function tick(dt) {
   updateFatigue(dt);
   trackRecord();
   updateYeti(dt);
-  updateFauna(dt);
+  if (!MARS) updateFauna(dt);
   if (yeti.placed && !yeti.fall) { const hitH = hutPush(yeti.pos, 1.3), hitB = boulderPush(yeti.pos, 0.8); if (hitH || hitB) yeti.pos.y = hAt(yeti.pos.x, yeti.pos.z); }
   updateCamera(dt);
   camera.updateMatrixWorld();
@@ -3184,8 +3355,24 @@ function drone(a, b) {
 }
 function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
 
+// the title screen names the world, and its buttons switch to the other (a fresh page load: every shader is built for one world)
+function initWorldUI() {
+  document.title = WLD.title;
+  for (const b of document.querySelectorAll('[data-world]')) {
+    const on = b.dataset.world === WID; b.classList.toggle('on', on); b.setAttribute('aria-checked', on);
+    b.addEventListener('click', () => goWorld(b.dataset.world));
+  }
+  if (!MARS) return;
+  document.body.classList.add('mars');
+  $('bGps').textContent = 'Visor'; document.querySelector('#gps .gTop span').textContent = 'Visor · MOLA';
+  $('tEyebrow').textContent = WLD.eyebrow; $('tH1').textContent = WLD.h1; $('tLede').textContent = WLD.lede;
+  $('tFacts').replaceChildren(...WLD.facts.map(([k, v]) => { const e = document.createElement('span'); e.append(`${k} `); const b = document.createElement('b'); b.textContent = v; e.append(b); return e; }));
+  $('altUnit').textContent = WLD.unit; $('place').textContent = 'Base camp'; $('coords').textContent = '';
+  $('canvasAria')?.setAttribute('aria-label', WLD.title);
+}
 async function boot() {
   const status = (t) => ($('status').textContent = t);
+  initWorldUI();
   try {
     renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     if (!renderer.capabilities.isWebGL2) throw new Error('This needs WebGL 2. Try a current Chrome, Safari or Firefox.');
@@ -3199,16 +3386,25 @@ async function boot() {
     makeTerrainTextures(); makeTerrain(); makeShadow(); makeSky();
     status('Planting larches');
     await new Promise((r) => setTimeout(r, 0));
-    const nTrees = makeTrees(); makeFar(); makeWater(); makeGrass(); makeFlowers(); makeBoulders(); makeSnow(); makeClimber(); makeYeti(); makeFauna(); makeStars(); makeWanderers(); makeLamp();
+    const nTrees = makeTrees(); makeFar(); makeWater(); makeGrass(); makeFlowers(); makeBoulders(); makeSnow(); makeClimber(); makeYeti(); makeFauna(); makeStars(); if (!MARS) makeWanderers(); makeLamp();
     try { post = makePost(renderer); } catch (e) { post = null; }
     loadOrtho();
     const route = buildRoute(); makeProps(route); ROUTE = route; makeTrack();
-    fetch('./trails.json').then((r) => (r.ok ? r.json() : [])).then((t) => {       // real footpaths, for the GPS map
+    if (!MARS) fetch('./trails.json').then((r) => (r.ok ? r.json() : [])).then((t) => {       // real footpaths, for the GPS map
       for (const w of t) { let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (let i = 0; i < w.p.length; i += 2) { x0 = Math.min(x0, w.p[i]); x1 = Math.max(x1, w.p[i]); z0 = Math.min(z0, w.p[i + 1]); z1 = Math.max(z1, w.p[i + 1]); } w.b = [x0, z0, x1, z1]; }
       TRAILS = t;
     }).catch(() => {});
     const P = meta.pois, solv = route.reduce((b, q) => (Math.abs(q.y - 4003) < Math.abs(b.y - 4003) ? q : b), route[0]);
-    POI = [
+    if (MARS) {          // base camp on the plain, a depot half way up the face, a cache high on it, and the rim
+      const near = (h) => route.reduce((b, q) => (Math.abs(q.y - h) < Math.abs(b.y - h) ? q : b), route[0]);
+      const mid = near(2600), high = near(5300);
+      POI = [
+        { name: 'Base camp', x: P.base[0], z: P.base[1], r: 220, hut: true },
+        { name: 'Supply depot', x: mid.x, z: mid.z, r: 110, hut: true, tag: true },
+        { name: 'High cache', x: high.x, z: high.z, r: 60, hut: true },
+        { name: 'Escarpment rim', x: P.rim[0], z: P.rim[1], r: 60, summit: true, tag: true },
+      ];
+    } else POI = [
       { name: 'Schwarzsee', x: P.schwarzsee[0], z: P.schwarzsee[1], r: 260, hut: true },
       { name: 'Hörnlihütte', x: P.hornli[0], z: P.hornli[1], r: 110, hut: true, tag: true },
       { name: 'Solvayhütte', x: solv.x, z: solv.z, r: 60, hut: true },
@@ -3224,9 +3420,9 @@ async function boot() {
       let s = 0; for (let b = -30; b <= 30; b += 10) for (let a = -30; a <= 30; a += 10) s += maps[((j + b) * G + i + a) * 3 + 2];
       if (s > fb.s) fb = { s, x: i * cell, z: j * cell };
     }
-    POI.push({ name: 'Zmutt larch forest', x: fb.x, z: fb.z, y: hAt(fb.x, fb.z), r: 150 });
-    TP = [POI[0], POI[1], POI[2], POI[4]];
-    if (lakes.length) {      // shore of the lake nearest the start, facing the water
+    if (!MARS) POI.push({ name: 'Zmutt larch forest', x: fb.x, z: fb.z, y: hAt(fb.x, fb.z), r: 150 });
+    TP = MARS ? [POI[0], POI[1], POI[2], POI[3]] : [POI[0], POI[1], POI[2], POI[4]];
+    if (lakes.length && !MARS) {      // shore of the lake nearest the start, facing the water
       const s0 = POI[0], lk = lakes.reduce((b, l) => (Math.hypot(l.cx - s0.x, l.cz - s0.z) < Math.hypot(b.cx - s0.x, b.cz - s0.z) ? l : b));
       let bd = 1e9, bx = lk.cx, bz = lk.cz;
       for (let z = lk.z0; z <= lk.z1; z += cell) for (let x = lk.x0; x <= lk.x1; x += cell) { const dd = Math.hypot(x - s0.x, z - s0.z); if (dd < bd && lakeId[clamp(Math.round(z / cell), 0, NC) * G + clamp(Math.round(x / cell), 0, NC)] === lk.id) { bd = dd; bx = x; bz = z; } }
@@ -3234,13 +3430,13 @@ async function boot() {
       const shore = { name: Math.hypot(lk.cx - s0.x, lk.cz - s0.z) < 500 ? 'Schwarzsee shore' : 'Lake shore', x: bx + ux * 10 - 8, z: bz + uz * 10 - 8, r: 0, face: [lk.cx, lk.cz] };
       shore.y = hAt(shore.x, shore.z); POI.push(shore); TP.push(shore);
     }
-    route.forEach((q) => POI.push({ name: 'Hörnligrat', x: q.x, z: q.z, y: q.y, r: 90 }));
+    route.forEach((q) => POI.push({ name: MARS ? 'Escarpment route' : 'Hörnligrat', x: q.x, z: q.z, y: q.y, r: MARS ? 120 : 90 }));
     makeHuts();
     for (const q of huts) clearRelief(q.x, q.z, Math.max(q.hw, q.hd) + 5, Math.max(q.hw, q.hd) + 13);
     U.uRelief.value.needsUpdate = true;
     bindInput(); applyPrefs(false); refreshTitleSave(); addEventListener('resize', resize); resize();
     updateSky(0); updateShadow(true);
-    $('status').textContent = `${nTrees.toLocaleString('en')} trees · 64 km² of swissALTI3D terrain · aerial photo SWISSIMAGE © swisstopo · stars: Yale Bright Star Catalogue · paths © OpenStreetMap contributors · far relief: Mapzen/AWS terrain tiles`;
+    $('status').textContent = MARS ? `${Math.round(SIZE * SIZE / 1e6)} km² of Mars · ${WLD.credits} · stars: Yale Bright Star Catalogue` : `${nTrees.toLocaleString('en')} trees · 64 km² of swissALTI3D terrain · aerial photo SWISSIMAGE © swisstopo · stars: Yale Bright Star Catalogue · paths © OpenStreetMap contributors · far relief: Mapzen/AWS terrain tiles`;
     $('start').disabled = false; $('continue').disabled = false; document.body.classList.add('ready');
     if (innerWidth < 900) $('keys').classList.remove('on');
     window.__game = { terrDebug: () => ({ terrWarm, terrState }), HOLD, updateHolds, PLANETS, planetsAt, planetLine, sats, meteors, spawnSat, spawnMeteor, slabAt, _rel, noiseA, hAt, hBase, hDraw, relAmt, relief, rock, localSlope, fauna, faunaManage, faunaSpot, pad, padStep, parseReport, padStatus, moon, moonName, updateMoon, U, toggleLamp, updateStars, starPts: () => starPts, boulderCell, boulderPush, toggleGait, post: () => post, scene, drone, gfxTier, applyGfx, huts, hutPush, S, U, POI, CFG, hAt, teleport, renderer, camera, startGame, route, keys, anchors, placeAnchor, step: updatePlayer, yeti, stepYeti: updateYeti, yetiPlace, lakes, waterLevelAt, setWeather, TP, tick, toggleTree, nearestTree, setStaminaMode, stMax, saveGame, readSave, restoreGame, setPause, PREF, applyPrefs, forecast, updateHazards, sfx, wind, track, SAVE_KEY, store, refreshTitleSave, newClimb, bivouac2: bivouac, treeGrid, jump, toggleTools, bivouac, toggleHelp, surfaceAt, localSlope, climber, fpRig, snowMat, toggleRappel, gps, track, toggleGPS, toggleTrack, gpsZoom, toggleView, trackRecord, printAt };

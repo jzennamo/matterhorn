@@ -104,9 +104,12 @@ function iceAxe(len = 0.55) {
 
 // ───────────────────────── climber (1.8 m) ─────────────────────────
 // Shell jacket, softshell trousers, gaiters and mountain boots, helmet and glacier glasses, a pack with the rope coiled under the lid.
-export function buildClimber() {
+export function buildClimber(suit = false) {
   const C = { jacket: 0xc8202a, jacketD: 0x8a131b, trousers: 0x2c3139, knee: 0x191b20, skin: 0xd9a680, pack: 0x1d4f8f, packD: 0x143a6b, helmet: 0xf2a900, helmetD: 0x9a6a00,
     boot: 0x33261a, sole: 0x0e0f11, gaiter: 0x3a3f48, glove: 0x1a1b1e, gloveP: 0x4a4d54, strap: 0x111317, rope: 0x35e0c8, lens: 0x0a0d12, zip: 0x1a1b1e, lamp: 0xdfe6ee, hair: 0x3a2a1c };
+  if (suit) Object.assign(C, {          // a white pressure suit: grey trim, a life-support pack, a helmet with a gold visor
+    jacket: 0xe6e4de, jacketD: 0xa9aeb5, trousers: 0xdedcd5, knee: 0xa4a9b0, gaiter: 0xcfcdc6, boot: 0x7a7d83, sole: 0x2a2b2e, glove: 0xd5d3cd, gloveP: 0x8b9097,
+    pack: 0xeeece6, packD: 0xb7bcc3, zip: 0x9aa0a8, strap: 0x5d6168 });
   const g = new T.Group(); g.rotation.order = 'YXZ';
   const crease = (A, f) => (t, a) => A * Math.sin(t * f + 1.7 * Math.sin(a + t * 6));
   const B = [];
@@ -124,6 +127,13 @@ export function buildClimber() {
   B.push([ball(0.03, 10, 8), C.skin, at(0, 1.622, 0.070, 0, 0, 0, 1.25, 0.9, 1)]);                                                    // chin
   B.push([ball(0.017, 8, 6), C.skin, at(0, 1.652, 0.112, 0, 0, 0, 0.9, 1.25, 1.1)]);                                                  // nose
   for (const sx of [-1, 1]) B.push([ball(0.02, 8, 6), C.skin, at(sx * 0.094, 1.662, 0.006, 0, 0, 0, 0.45, 1.1, 0.75)]);              // ears
+  if (suit) {
+    B.push([ball(0.168, 24, 18), 0xf0eee8, at(0, 1.672, 0.0)]);                                                                      // helmet shell
+    B.push([new T.SphereGeometry(0.171, 24, 12, Math.PI / 2 - 1.05, 2.1, Math.PI * 0.30, Math.PI * 0.34), 0xb8861c, at(0, 1.672, 0.0)]);   // gold sun visor
+    B.push([new T.TorusGeometry(0.135, 0.022, 8, 24), 0x9aa0a8, at(0, 1.535, 0.0, Math.PI / 2)]);                                    // neck ring
+    B.push([new T.BoxGeometry(0.05, 0.03, 0.03), C.strap, at(0.13, 1.74, 0.07, 0, 0.6)]);                                             // helmet lamp
+    B.push([new T.CylinderGeometry(0.012, 0.012, 0.008, 10), C.lamp, at(0.14, 1.74, 0.088, Math.PI / 2, 0.6)]);
+  } else {
   B.push([tube([[1.660, 0.092, 0.106, 0, 0.012, 2.2], [1.700, 0.094, 0.107, 0, 0.012, 2.2]], { axis: 'y', sub: 2, arc: [0.17, 2.97], seg: 14 }), C.lens]);   // wrap-round glacier glasses
   B.push([tube([[1.672, 0.097, 0.100, 0, 0.010], [1.690, 0.097, 0.100, 0, 0.010]], { axis: 'y', sub: 1 }), C.strap]);                // their strap
   B.push([new T.SphereGeometry(0.128, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.54), C.helmet, at(0, 1.692, 0.004, 0, 0, 0, 0.98, 1.0, 1.12)]);
@@ -131,15 +141,26 @@ export function buildClimber() {
   for (const sx of [-1, 1]) for (const k of [0, 1]) B.push([new T.BoxGeometry(0.016, 0.012, 0.05), C.helmetD, at(sx * (0.045 + k * 0.036), 1.80 - k * 0.018, 0.035, -0.22, 0, sx * (0.35 + k * 0.3))]);   // vents
   B.push([new T.BoxGeometry(0.05, 0.034, 0.028), C.strap, at(0, 1.735, 0.135, -0.35)]);                                              // headlamp on the helmet
   B.push([new T.CylinderGeometry(0.014, 0.014, 0.008, 10), C.lamp, at(0, 1.732, 0.150, Math.PI / 2 - 0.35)]);
+  }
   // harness, with a belay loop and gear on the loops
   B.push([new T.TorusGeometry(0.165, 0.019, 6, 22), C.strap, at(0, 1.02, 0.002, Math.PI / 2, 0, 0, 1.06, 0.80, 1)]);
   B.push([new T.TorusGeometry(0.042, 0.011, 6, 12), C.rope, at(0, 0.955, 0.128)]);
   for (const sx of [-1, 1]) { B.push([new T.TorusGeometry(0.022, 0.005, 5, 10), 0xb4bcc4, at(sx * 0.165, 0.965, 0.03, 0, Math.PI / 2, 0, 1, 1.5, 1)]); B.push([new T.TorusGeometry(0.02, 0.005, 5, 10), 0xe8731a, at(sx * 0.15, 0.955, -0.07, 0, Math.PI / 2 - 0.4, 0, 1, 1.5, 1)]); }
   // pack: body, lid, the rope under the lid, shoulder straps and a chest strap
+  if (suit) {          // life-support pack: a squared box with a lid, side tanks, and a chest unit with a small screen
+    B.push([new T.BoxGeometry(0.34, 0.46, 0.17), C.pack, at(0, 1.26, -0.235)]);
+    B.push([new T.BoxGeometry(0.36, 0.05, 0.19), C.packD, at(0, 1.505, -0.235)]);
+    for (const sx of [-1, 1]) B.push([new T.CylinderGeometry(0.035, 0.035, 0.36, 12), C.packD, at(sx * 0.185, 1.24, -0.26)]);
+    B.push([new T.BoxGeometry(0.05, 0.10, 0.02), 0xe8601c, at(0.10, 1.40, -0.325)]);
+    B.push([new T.BoxGeometry(0.16, 0.09, 0.07), C.packD, at(0, 1.25, 0.16)]);
+    B.push([new T.BoxGeometry(0.09, 0.045, 0.006), 0x0c2a24, at(0, 1.265, 0.197, -0.25)]);
+    for (const k of [0, 1, 2]) B.push([new T.CylinderGeometry(0.009, 0.009, 0.012, 8), [0xe8601c, 0x2f6fd0, 0x9aa0a8][k], at(-0.045 + k * 0.045, 1.225, 0.198, Math.PI / 2)]);
+  } else {
   B.push([tube([[1.01, 0.120, 0.072, 0, -0.205, 3], [1.14, 0.142, 0.098, 0, -0.215, 3], [1.36, 0.142, 0.098, 0, -0.215, 3], [1.47, 0.128, 0.082, 0, -0.205, 3]], { axis: 'y', r0: 0.03, r1: 0.02 }), C.pack]);
   B.push([ball(0.12, 14, 10), C.packD, at(0, 1.50, -0.20, 0, 0, 0, 1.18, 0.42, 0.82)]);
   B.push([new T.TorusGeometry(0.088, 0.026, 8, 18), C.rope, at(0, 1.54, -0.2, Math.PI / 2 - 0.22, 0, 0)]);
   B.push([new T.BoxGeometry(0.16, 0.14, 0.03), C.packD, at(0, 1.20, -0.318, -0.05)]);                                                // front pocket
+  }
   for (const sx of [-1, 1]) {
     B.push([tube([[1.07, 0.019, 0.006, sx * 0.118, 0.118, 3], [1.28, 0.019, 0.006, sx * 0.112, 0.130, 3], [1.44, 0.019, 0.006, sx * 0.105, 0.105, 3], [1.50, 0.019, 0.006, sx * 0.10, 0.03, 3]], { axis: 'y', seg: 8 }), C.strap]);
     B.push([new T.BoxGeometry(0.03, 0.2, 0.012), C.strap, at(sx * 0.165, 1.14, -0.10, 0.5)]);                                        // strap round to the pack
@@ -173,6 +194,7 @@ export function buildClimber() {
     skin(sh, [
       [ball(0.072, 12, 9), C.jacket, at(sx * -0.004, 0.0, 0, 0, 0, 0, 0.95, 0.92, 1.05)],
       [tube([[-0.31, 0.050, 0.054], [-0.15, 0.057, 0.063], [0.0, 0.060, 0.066]], { axis: 'y', fold: crease(0.022, 36) }), C.jacket],
+      ...(suit ? [[tube([[-0.13, 0.0585, 0.0645], [-0.09, 0.0595, 0.0655]], { axis: 'y', sub: 1 }), 0xe8601c]] : []),          // orange arm band
     ]);
     const el = pivot(sh, 0, -0.3, 0);
     skin(el, [
@@ -267,7 +289,7 @@ function grain(kind) {                    // small tiling canvas used as colour 
   const t = new T.CanvasTexture(cv); t.wrapS = t.wrapT = T.RepeatWrapping; t.colorSpace = T.SRGBColorSpace; return t;
 }
 
-export function buildHands() {
+export function buildHands(suit = false) {
   const scene = new T.Scene(), cam = new T.PerspectiveCamera(58, 1, 0.03, 8);
   const sun = new T.DirectionalLight(0xffffff, 1), hemi = new T.HemisphereLight(0x9fc4ff, 0x6a6258, 1); scene.add(sun, hemi);
   const fill = new T.DirectionalLight(0xe6ecf5, 0.4); fill.position.set(0, 0.5, 1); scene.add(fill);            // light off the ground and the rock in front of you, so the near side of the arms is not a silhouette
@@ -286,7 +308,17 @@ export function buildHands() {
     cx.putImageData(im, 0, 0); const t = new T.CanvasTexture(cv); t.wrapS = t.wrapT = T.RepeatWrapping; t.repeat.set(n, n); return t;
   };
   const mF = mottle(5, 0.72, 1), mG = mottle(9, 0.7, 1), mL = mottle(11, 0.55, 1);      // sleeve fabric, glove shell, palm leather (polished where it rubs)
-  const M = {
+  const M = suit ? {          // pressure-suit arms: white outer layer, a metal wrist ring, white gloves with grey grip
+    sleeve: new T.MeshPhysicalMaterial({ color: 0xe2e0da, roughness: 0.88, map: tw, bumpMap: tw, bumpScale: 0.7, roughnessMap: mF, aoMap: mF, aoMapIntensity: 0.6, sheen: 0.4, sheenRoughness: 0.6, sheenColor: 0xffffff }),
+    cuff: SM(0x9aa0a8, 0.35, { metalness: 0.6 }),
+    shell: SM(0xd6d4ce, 0.9, { map: tg, bumpMap: tg, bumpScale: 1.0, roughnessMap: mG, aoMap: mG, aoMapIntensity: 0.6 }),
+    palm: SM(0x7d8086, 0.8, { map: tl, bumpMap: tl, bumpScale: 0.9, roughnessMap: mL, aoMap: mL, aoMapIntensity: 0.5 }),
+    gaunt: SM(0xb9bdc3, 0.85, { map: tg, bumpMap: tg, bumpScale: 1.1 }),
+    strap: SM(0x3a3d42, 0.5), inner: new T.MeshBasicMaterial({ color: 0x060607 }),
+    pad: SM(0x9da1a7, 0.85), stitch: SM(0x6f7379, 0.8),
+    trim: SM(0xe8601c, 0.7), watch: SM(0x2a2d31, 0.45, { metalness: 0.5 }), face: SM(0x08100f, 0.25, { emissive: 0x03201c }),
+    rope: SM(0x35e0c8, 0.8, { map: tr, bumpMap: tr, bumpScale: 2 }),
+  } : {
     sleeve: new T.MeshPhysicalMaterial({ color: 0xb51f28, roughness: 0.86, map: tw, bumpMap: tw, bumpScale: 0.9, roughnessMap: mF, aoMap: mF, aoMapIntensity: 0.6, sheen: 0.6, sheenRoughness: 0.55, sheenColor: 0xff8f80 }),
     cuff: SM(0x84161d, 0.82, { map: tw, bumpMap: tw, bumpScale: 1.1, roughnessMap: mF, aoMap: mF, aoMapIntensity: 0.5 }),
     shell: SM(0x4a4e56, 0.9, { map: tg, bumpMap: tg, bumpScale: 1.1, roughnessMap: mG, aoMap: mG, aoMapIntensity: 0.6 }),             // softshell back of the glove

@@ -49,6 +49,7 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: var(--night)
 #start:focus-visible, #continue:focus-visible, .tbtn:focus-visible, #again:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
 #start:disabled, #continue:disabled { opacity: .45; cursor: progress; }
 #status { color: var(--muted); font-size: 14px; }
+.worlds .mbtn small { opacity: .7; font-weight: 400; margin-left: 4px; }
 #copyright { color: var(--muted); font-size: 12px; margin-top: 10px; opacity: .8; }
 .mode { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; font-family: var(--display); }
 .mode .mlabel { font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); font-size: 14px; margin-right: 4px; }
@@ -119,6 +120,33 @@ body.gps #keys { display: none; }
 #gps .gBtns button:focus-visible { outline: 2px solid #ffd21f; outline-offset: 2px; }
 @media (pointer: coarse) { #gps { right: auto; bottom: auto; left: 50%; top: 62px; width: 290px; margin-left: -145px; transform: translateY(calc(-100% - 90px)); } body.gps #gps { transform: none; } }
 @media (prefers-reduced-motion: reduce) { #gps { transition: none; } }
+/* Mars: the GPS is projected on the inside of the helmet visor */
+#visor { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .4s; color: #8cffe6; font: 600 14px var(--display); letter-spacing: .06em; text-transform: uppercase; text-shadow: 0 0 6px rgba(80,255,220,.65), 0 0 1px #000; }
+body.mars.gps #visor { opacity: 1; }
+body.mars.gps.fp #visor::before { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse 118% 108% at 50% 42%, transparent 64%, rgba(255,214,150,.07) 78%, rgba(25,16,8,.62) 100%); }
+body.mars.gps.fp #visor::after { content: ""; position: absolute; left: 8%; right: 8%; top: 2.5%; height: 46%; border-radius: 50% 50% 0 0 / 100% 100% 0 0; border-top: 2px solid rgba(255,255,255,.10); }
+#vTape { position: absolute; left: 50%; top: 58px; width: 520px; max-width: 70vw; margin-left: min(-260px, -35vw); height: auto; }
+#vRead { position: absolute; left: 0; right: 0; bottom: 22px; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 13px; }
+#vRead b { color: #ffc070; text-shadow: 0 0 6px rgba(255,150,40,.6), 0 0 1px #000; font-size: 15px; }
+#vRead span { opacity: .8; text-transform: none; }
+.vm { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; opacity: 0; transition: opacity .2s; will-change: transform; }
+.vm i { width: 18px; height: 18px; margin: -9px 0 6px; border: 2px solid #ffb347; transform: rotate(45deg); box-shadow: 0 0 8px rgba(255,150,40,.8), inset 0 0 6px rgba(255,150,40,.5); }
+.vm b { color: #ffc070; white-space: nowrap; }
+.vm span { white-space: nowrap; font-size: 12px; }
+body.mars.gps #tags .tag:not(.yeti) { display: none; }
+#vMark { margin-left: -60px; width: 120px; }
+#vRoute { margin-left: -40px; width: 80px; }
+#vRoute i { width: 0; height: 0; border: 7px solid transparent; border-top: 10px solid #8cffe6; border-bottom: 0; transform: none; box-shadow: none; margin: -14px 0 3px; filter: drop-shadow(0 0 4px rgba(80,255,220,.8)); }
+#vEdge { position: absolute; left: 0; top: 0; width: 0; height: 0; opacity: 0; transition: opacity .2s; }
+#vEdge::before { content: ""; position: absolute; left: -2px; top: -12px; border: 12px solid transparent; border-left: 20px solid #ffb347; border-right: 0; filter: drop-shadow(0 0 6px rgba(255,150,40,.85)); }
+#vEdge span { display: none; }
+body.mars #gps { background: none; border: none; box-shadow: none; padding: 0; width: min(250px, 38vw); right: 26px; bottom: 26px; transform: none; opacity: 0; pointer-events: none; transition: opacity .4s; color: #8cffe6; text-shadow: 0 0 6px rgba(80,255,220,.6), 0 0 1px #000; }
+body.mars.gps #gps { opacity: 1; pointer-events: auto; transform: none; }
+body.mars #gpsMap { border-radius: 50%; border: 2px solid rgba(140,255,230,.75); box-shadow: 0 0 14px rgba(80,255,220,.45), inset 0 0 20px rgba(80,255,220,.35); filter: invert(1) grayscale(1) contrast(1.6) sepia(1) hue-rotate(125deg) saturate(2.5) brightness(1.1); opacity: .62; mix-blend-mode: screen; background: transparent; }
+body.mars #gps .gTop { justify-content: center; } body.mars #gps .gTop span { color: #8cffe6; } body.mars #gpsPlace { display: none; }
+body.mars #gps .gRead { display: none; }
+body.mars #gps .gBtns button { background: rgba(20,60,55,.35); border-color: rgba(140,255,230,.55); color: #8cffe6; padding: 3px 0; }
+@media (pointer: coarse) { #vRead { bottom: auto; top: 118px; } body.mars #gps { left: auto; top: auto; right: 14px; bottom: 150px; width: 180px; margin: 0; } #vTape { top: 50px; } }
 
 .tag { position: absolute; left: 0; top: 0; margin: -18px 0 0 -90px; width: 180px; white-space: nowrap; text-align: center; font: 600 14px/1.15 var(--display); letter-spacing: .04em; text-shadow: 0 1px 5px rgba(0,0,0,.85); transition: opacity .3s; }
 .tag b { display: block; font-weight: 700; font-size: 15px; text-transform: uppercase; }
@@ -187,7 +215,7 @@ body.gps #keys { display: none; }
 <div id="hud">
   <div id="tags"></div>
   <div class="corner tl">
-    <div id="altBox"><span id="alt">2 576</span><small>m ü. M.</small></div>
+    <div id="altBox"><span id="alt">2 576</span><small id="altUnit">m ü. M.</small></div>
     <div id="place">Schwarzsee</div>
     <div id="coords">2 620 948 / 1 093 329</div>
   </div>
@@ -234,16 +262,28 @@ body.gps #keys { display: none; }
     <div class="gRead"><span id="gpsCoord"></span><span id="gpsAlt"></span><span id="gpsNext"></span><span id="gpsHead"></span><span id="gpsLen"></span><span></span></div>
     <div class="gBtns"><button id="gpsOut" type="button" aria-label="Zoom out">−</button><button id="gpsTrack" type="button">Track line</button><button id="gpsIn" type="button" aria-label="Zoom in">+</button></div>
   </div>
+  <div id="visor" aria-hidden="true">
+    <canvas id="vTape" width="1040" height="120"></canvas>
+    <div id="vRead"><b></b><span></span></div>
+    <div class="vm" id="vMark"><i></i><b></b><span></span></div>
+    <div class="vm pole" id="vRoute"><i></i><span></span></div>
+    <div id="vEdge"><span></span></div>
+  </div>
   <div id="toast" role="status"></div>
 </div>
 <div id="stick"><div id="nub"></div></div>
 
 <div id="title">
   <div class="col">
-    <div class="eyebrow">Zermatt · Valais · 45.976° N 7.658° E</div>
-    <h1>Matter&shy;horn</h1>
-    <p>Walk from the Schwarzsee meadows to the Hörnli hut, climb the Hörnligrat to the summit, and get back down to the hut before dark. The terrain is the real mountain, from the Swiss federal survey.</p>
-    <div class="facts"><span>Start <b>2 576 m</b></span><span>Summit <b>4 476 m</b></span><span>Ridge grade <b>AD</b></span><span>First ascent <b>1865</b></span></div>
+    <div class="mode worlds" role="radiogroup" aria-label="World">
+      <span class="mlabel">World</span>
+      <button type="button" class="mbtn" data-world="matterhorn" role="radio" aria-checked="false">Matterhorn <small>Earth</small></button>
+      <button type="button" class="mbtn" data-world="olympus" role="radio" aria-checked="false">Olympus Mons <small>Mars</small></button>
+    </div>
+    <div class="eyebrow" id="tEyebrow">Zermatt · Valais · 45.976° N 7.658° E</div>
+    <h1 id="tH1">Matter&shy;horn</h1>
+    <p id="tLede">Walk from the Schwarzsee meadows to the Hörnli hut, climb the Hörnligrat to the summit, and get back down to the hut before dark. The terrain is the real mountain, from the Swiss federal survey.</p>
+    <div class="facts" id="tFacts"><span>Start <b>2 576 m</b></span><span>Summit <b>4 476 m</b></span><span>Ridge grade <b>AD</b></span><span>First ascent <b>1865</b></span></div>
     <div class="mode" role="radiogroup" aria-label="Stamina mode">
       <span class="mlabel">Stamina</span>
       <button type="button" class="mbtn on" id="modeEasy" role="radio" aria-checked="true">Forgiving</button>
