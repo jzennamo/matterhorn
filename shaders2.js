@@ -202,9 +202,12 @@ void main() {
   // ---- rock relief: fractures plus bedding ledges that step up the faces
   vec3 dgR = g2 * (0.55 + 0.3 * midF) + g3 * 1.2 * midF + g4 * 1.0 * nearF;
   float lf = (1.0 - smoothstep(200.0, 1100.0, dist)) * (1.0 - relF);          // painted ledges only where there are no real ones
-  float st = fract(h / 12.0 + n1.r * 2.0 + n2.r * 0.5);
-  float ledge = (smoothstep(0.0, 0.10, st) - smoothstep(0.10, 0.24, st)) * lf;
-  float under = (smoothstep(0.22, 0.28, st) - smoothstep(0.28, 0.44, st)) * lf;
+  // (dipping with the built beds, not level: bands of pure height trace the contour lines and a face reads as a map. And a ledge runs
+  // some tens of metres, then pinches out)
+  float st = fract((h + p.x * 0.30 - p.z * 0.19) / 12.0 + n1.r * 2.0 + n2.r * 0.5);
+  float lrun = lf * smoothstep(0.36, 0.60, texture2D(uNoise, pr.xz / 140.0 + 0.19).a);
+  float ledge = (smoothstep(0.0, 0.10, st) - smoothstep(0.10, 0.24, st)) * lrun;
+  float under = (smoothstep(0.22, 0.28, st) - smoothstep(0.28, 0.44, st)) * lrun;
   float steep = smoothstep(0.15, 0.32, slope);
   vec3 Nr = normalize(N0 + dgR * 2.4 + vec3(0.0, (ledge * 0.9 - under * 0.6) * steep, 0.0));
 

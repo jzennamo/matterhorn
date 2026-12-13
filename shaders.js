@@ -214,10 +214,10 @@ float relief(vec2 xz, float h, float ts, float slab, float fine) {
                  smoothstep(0.50, 0.62, rvn(vec2(pb.x * 0.37, rh21(vec2(floor(pb.y), 11.0)) * 40.0)))) * (1.0 - 0.75 * slab);
   vec2 jj = (1.0 - smoothstep(vec2(0.3), vec2(0.7), jd)) * jw, jg = (1.0 - smoothstep(vec2(0.0), vec2(0.40), jd)) * jw;
   gRelJoint = max(jj.x, jj.y); gRelGroove = max(jg.x, jg.y);
-  float hw = h + (rvn(vec2(h / 5.3, 3.3)) - 0.5) * 1.3;                                 // beds of uneven thickness
-  float u = (hw + xz.x * 0.11 - xz.y * 0.07 + (rvn(xz / 13.0 + 17.0) - 0.5) * 3.4 + (rvn(xz / 3.9 + 29.0) - 0.5) * 0.8) / 1.7 + blk * 1.37;      // gently dipping, rolling beds, offset from block to block
+  float hw = h + (rvn(vec2(h / 5.3, 3.3)) - 0.5) * 2.0 + (rvn(vec2(h / 19.0, 8.7)) - 0.5) * 3.0;      // beds of uneven thickness
+  float u = (hw + xz.x * 0.30 - xz.y * 0.19 + (rvn(xz / 13.0 + 17.0) - 0.5) * 3.4 + (rvn(xz / 3.9 + 29.0) - 0.5) * 0.8) / 1.7 + blk * 1.37;      // rolling beds dipping about 20° (so ledges cut across a face instead of following its contours), offset from block to block
   float k = floor(u), f = u - k;
-  float s = (0.65 + 0.45 * rh21(vec2(k, 7.0))) * (0.3 + 0.7 * smoothstep(0.24, 0.50, rvn(vec2(q.x / 4.5 + k * 3.1, k * 1.7))));      // how square this bed's step is: ledges come and go along their length
+  float s = (0.65 + 0.45 * rh21(vec2(k, 7.0))) * (0.06 + 0.94 * smoothstep(0.27, 0.53, rvn(vec2(q.x / 4.5 + k * 3.1, k * 1.7))));      // how square this bed's step is: ledges come and go along their length, and die out altogether in places
   s *= 1.0 - 0.7 * slab;
   float e = min(max(0.09 + 0.08 * rh21(vec2(k, 23.0)), 0.06 * ts), 0.45);      // and how steep its riser (never thinner than a hand's breadth)
   gRelFr = f; gRelE = e;

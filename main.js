@@ -105,9 +105,9 @@ function relief(x, z, h, ts, slab) {
   const jwx = sstep(0.50, 0.62, rvn(rh21(Math.floor(pbx), 3) * 40, pbz * 0.37)) * (1 - 0.75 * slab), jwz = sstep(0.50, 0.62, rvn(pbx * 0.37, rh21(Math.floor(pbz), 11) * 40)) * (1 - 0.75 * slab);      // only some joints are open cracks
   _rel.joint = Math.max((1 - sstep(0.3, 0.7, jdx)) * jwx, (1 - sstep(0.3, 0.7, jdz)) * jwz);
   const groove = Math.max((1 - sstep(0, 0.40, jdx)) * jwx, (1 - sstep(0, 0.40, jdz)) * jwz);
-  const hw = h + (rvn(h / 5.3, 3.3) - 0.5) * 1.3;
-  const u = (hw + x * 0.11 - z * 0.07 + (rvn(x / 13 + 17, z / 13 + 17) - 0.5) * 3.4 + (rvn(x / 3.9 + 29, z / 3.9 + 29) - 0.5) * 0.8) / 1.7 + blk * 1.37;
-  const k = Math.floor(u), f = u - k, s = (0.65 + 0.45 * rh21(k, 7)) * (0.3 + 0.7 * sstep(0.24, 0.50, rvn(qx / 4.5 + k * 3.1, k * 1.7))) * (1 - 0.7 * slab), e = Math.min(Math.max(0.09 + 0.08 * rh21(k, 23), 0.06 * ts), 0.45);
+  const hw = h + (rvn(h / 5.3, 3.3) - 0.5) * 2.0 + (rvn(h / 19, 8.7) - 0.5) * 3.0;
+  const u = (hw + x * 0.30 - z * 0.19 + (rvn(x / 13 + 17, z / 13 + 17) - 0.5) * 3.4 + (rvn(x / 3.9 + 29, z / 3.9 + 29) - 0.5) * 0.8) / 1.7 + blk * 1.37;      // beds dip about 20°, so ledges cut across a face instead of following its contours
+  const k = Math.floor(u), f = u - k, s = (0.65 + 0.45 * rh21(k, 7)) * (0.06 + 0.94 * sstep(0.27, 0.53, rvn(qx / 4.5 + k * 3.1, k * 1.7))) * (1 - 0.7 * slab), e = Math.min(Math.max(0.09 + 0.08 * rh21(k, 23), 0.06 * ts), 0.45);
   _rel.f = f; _rel.e = e; _rel.s = s;
   return (sstep(0.5 - e, 0.5 + e, f) - f) * s * 1.7 + (blk - 0.5) * 0.4 - groove * 0.20;
 }
@@ -136,7 +136,7 @@ function clearRelief(x, z, r0, r1) {            // level ground for huts and arr
 }
 function buildRelief() {
   const a = new Float32Array(G * G), b = new Float32Array(G * G);
-  for (let j = 8; j < G - 8; j++) for (let i = 8; i < G - 8; i++) {
+  if (!MOON) for (let j = 8; j < G - 8; j++) for (let i = 8; i < G - 8; i++) {          // the Moon's slopes are regolith: no bedded ledges there
     const k = j * G + i;
     if (lakeId[k]) continue;
     const gx = (H[k + 1] - H[k - 1]) / (2 * cell), gz = (H[k + G] - H[k - G]) / (2 * cell), gl = Math.hypot(gx, gz);
@@ -145,7 +145,9 @@ function buildRelief() {
     const snowLine = 3080 - gz * inv * 380 - (1 - ao) * 520, sMax = lerp(0.25, 0.37, sstep(2900, 4300, h)) + 0.07 * gz / gl;
     if (!OFF && h > snowLine && 1 - inv < sMax + 0.04) continue;                    // snow and firn slopes stay smooth
     const turf = OFF ? 0 : 1 - sstep(2450, 2950, h);                                  // down where grass grows, only ground steep enough to be bare rock
-    a[k] = sstep(lerp(0.62, 0.80, turf), lerp(0.95, 1.14, turf), gl) * (1 - 0.55 * sstep(1.9, 4.0, gl)) * (1 - maps[k * 3 + 2] / 255);      // from scrambling ground up; less on the steepest walls, where steps get too narrow to build
+    // Ledges from about 40° and whole by the angle where climbing begins (49°): on gentler ground a 1.7 m bed makes a tread two or three
+    // metres wide, which reads as farm terraces, not rock. Less on the steepest walls, where steps get too narrow to build.
+    a[k] = sstep(lerp(0.84, 0.95, turf), lerp(1.15, 1.28, turf), gl) * (1 - 0.55 * sstep(1.9, 4.0, gl)) * (1 - maps[k * 3 + 2] / 255);
   }
   for (let pass = 0; pass < 2; pass++) {
     for (let j = 0; j < G; j++) for (let i = 1; i < NC; i++) { const k = j * G + i; b[k] = (a[k - 1] + 2 * a[k] + a[k + 1]) * 0.25; }
