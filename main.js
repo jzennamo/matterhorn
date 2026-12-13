@@ -1840,9 +1840,10 @@ function jump() {
 // Dying is being rescued, and a rescue costs: hours gone from the day (so the dark and the weather come sooner), and a hurt that takes
 // strength off the top until a night in a hut. Without a price, nothing the mountain does to you matters.
 function die(msg) {
-  S.rescues++; S.hurt = Math.min(CFG.hurtMax, S.hurt + CFG.hurtPer);
+  const firstHurt = S.real && !S.hurt;
+  S.rescues++; if (S.real) S.hurt = Math.min(CFG.hurtMax, S.hurt + CFG.hurtPer);          // the hurt is part of Real fatigue: Forgiving keeps its promise of a full bar
   S.moonT += CFG.rescueHours / 24; S.hour = (S.hour + CFG.rescueHours) % 24;
-  toast(`${msg} The rescue cost you ${CFG.rescueHours} hours${S.rescues === 1 ? ', and you are hurt: less strength until you sleep at a hut' : ', and you are hurt again'}.`, S.rescues === 1 ? 7500 : 5200);
+  toast(`${msg} The rescue cost you ${CFG.rescueHours} hours${!S.real ? '' : firstHurt ? ', and you are hurt: less strength until you sleep at a hut' : ', and you are hurt again'}.`, firstHurt ? 7500 : 5200);
   S.lunge = null; S.sunk = false; S.rap = null; S.tree = null; S.tumble = null; S.pos.copy(S.respawn); S.health = CFG.healthMax * 0.7; S.stamina = stMax(); S.air = false; S.vy = 0; S.camPos.set(0, 0, 0); flash(1);
 }
 function toggleView() { if (S.mode !== 'play') return; S.fp = !S.fp; PREF.third = !S.fp; applyPrefs(); S.camPos.set(0, 0, 0); toast(S.fp ? (isTouch ? 'First person · GPS button shows where you are' : 'First person · Q takes out the GPS') : 'Third person', S.fp ? 3200 : 1400); }
@@ -1902,7 +1903,7 @@ function toggleTools() {
   S.tools = !S.tools; $('bAxe').classList.toggle('active', S.tools);
   toast(S.tools ? 'Crampons on, ice axe in hand' : 'Crampons off, axe back on the pack', 1800);
 }
-const stMax = () => Math.max(20, CFG.staminaMax - (S.real ? S.fatigue : 0) - S.hurt);
+const stMax = () => Math.max(20, CFG.staminaMax - (S.real ? S.fatigue + S.hurt : 0));
 function updateFatigue(dt) {            // every effort takes a little off the top of the bar; only a night at a hut gives it all back
   const spent = S.stPrev - S.stamina; S.stPrev = S.stamina;
   const rise = S.pos.y - S.fatY; S.fatY = S.pos.y;
@@ -3195,7 +3196,7 @@ function updateHUD() {
   $('stance').textContent = S.mode !== 'play' ? '' : S.verg && !S.tools ? 'verglas' : S.stance ? 'good stance' : S.risk > 0.07 ? 'slip risk!' : S.risk > 0.022 ? 'slip risk' : S.surf === 'loose' ? 'loose rock' : S.surf === 'slab' ? 'smooth slab' : S.surf === 'crack' ? 'crack line' : S.grip > 0.45 && S.moveKind === 'climb' ? 'good holds' : ''; $('toolsTag').textContent = S.tools ? 'axe out' : '';
   $('slope').textContent = `${Math.round(S.slopeDeg)}°`;
   $('stam').style.transform = `scaleX(${S.stamina / CFG.staminaMax})`; $('stamBox').classList.toggle('low', S.stamina < 25);
-  $('stamCap').style.width = `${Math.min(80, (S.real ? S.fatigue : 0) + S.hurt)}%`;
+  $('stamCap').style.width = `${Math.min(80, S.real ? S.fatigue + S.hurt : 0)}%`;
   $('hp').style.transform = `scaleX(${S.health / CFG.healthMax})`;
   $('anch').textContent = S.anchorsLeft; $('roped').textContent = roped() ? 'roped' : 'unroped'; $('roped').classList.toggle('yes', !!roped());
   {
