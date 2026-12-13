@@ -1960,7 +1960,8 @@ function logDone() {              // down safe: the climb is whole
   if (best) {
     L.best.round = ms;
     const P = track.pts, step = Math.max(1, Math.ceil(P.length / 1400)), g = [];          // the line you took, thinned to fit
-    for (let i = 0; i < P.length; i += step) g.push(Math.round(P[i].x * 10), Math.round(P[i].y * 10), Math.round(P[i].z * 10), P[i].brk ? 1 : 0);
+    let carry = false;          // a break in the track (a rescue, a rope) must survive the thinning, or the line jumps across it
+    for (let i = 0; i < P.length; i++) { carry = carry || !!P[i].brk; if (i % step === 0 || i === P.length - 1) { g.push(Math.round(P[i].x * 10), Math.round(P[i].y * 10), Math.round(P[i].z * 10), carry ? 1 : 0); carry = false; } }
     L.ghost = { ms, pts: g };
   }
   if (clean) L.best.clean = (L.best.clean | 0) + 1;
