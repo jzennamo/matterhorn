@@ -20,6 +20,7 @@ uniform vec3 uLampDir;
 uniform vec4 uMoon;             // xyz towards the moon, w: how much moonlight there is, 0..1
 uniform vec3 uMoonCol;          // linear radiance of the moonlight
 uniform vec3 uLight;            // what throws the shadows: the sun by day, the moon at night
+uniform vec4 uPing;             // the last sonar ping: xyz where it was sent from, w when (uTime)
 
 // Light of the headlamp on a point p with normal N. Thin things (grass) pass N = vec3(0) and are lit from any side.
 vec3 lampLight(vec3 p, vec3 N) {
@@ -99,7 +100,10 @@ float hutShadow(vec3 ro) {
 }
 
 vec3 skyBase(vec3 rd) {
-#ifdef AIRLESS
+#ifdef SEA
+  // Eleven kilometres down no daylight is left at all: the water round about gives back next to nothing
+  return vec3(0.00035, 0.0008, 0.0012);
+#elif defined(AIRLESS)
   // The Moon has no sky: this is only the light that reaches a surface from round about it, which is sunlit ground (and a little earthshine at night).
   // The sky itself is drawn black.
   float day = smoothstep(-0.02, 0.10, uSun.y) * (0.35 + 0.65 * smoothstep(0.0, 0.5, uSun.y));
@@ -140,7 +144,33 @@ vec3 skyBase(vec3 rd) {
 #endif
 }
 
+#ifdef SEA
+// Open water: black, but your own lamp's beam lights the particles in it, brightest straight along the beam
+vec3 waterCol(vec3 rd) {
+  float c = max(dot(rd, uLampDir), 0.0);
+  return skyBase(rd) + vec3(0.26, 0.62, 0.74) * uLamp.w * (0.0010 * pow(c, 12.0) + 0.00018 * c * c);
+}
+// Sonar: a ping runs out at the speed of sound in sea water (1.5 km a second) and paints what it reaches with depth contours,
+// every 20 m and brighter every 100 m, which fade over a few seconds.
+vec3 sonar(vec3 p, float d) {
+  float age = uTime - uPing.w;
+  if (age < 0.0 || age > 9.0) return vec3(0.0);
+  float r = length(p - uPing.xyz), tr = age * 1500.0;
+  float reached = smoothstep(tr + 40.0, tr - 10.0, r), since = max(age - r / 1500.0, 0.0);
+  float fade = exp(-since * 0.5) * (1.0 - smoothstep(2600.0, 4000.0, r)) * smoothstep(3.0, 12.0, d);
+  float w = 0.5 + d * 0.0011;                  // line half-width in metres of height, wider far off (this runs in vertex shaders too: no fwidth)
+  float line = 1.0 - smoothstep(0.0, w, abs(mod(p.y + 10.0, 20.0) - 10.0));
+  float big = 1.0 - smoothstep(0.0, w * 1.5, abs(mod(p.y + 50.0, 100.0) - 50.0));
+  float front = exp(-abs(r - tr) / 30.0);
+  return vec3(0.08, 0.80, 0.74) * reached * fade * (0.025 + 0.22 * line + 0.45 * big + 0.8 * front);
+}
+#endif
 vec3 applyFog(vec3 col, vec3 ro, vec3 rd, float d) {
+#ifdef SEA
+  col *= exp(-d * vec3(0.11, 0.030, 0.042));                 // the water takes the reds out first
+  col = mix(col, waterCol(rd), 1.0 - exp(-d * 0.05));
+  return col + sonar(ro + rd * d, d);
+#endif
   float k = rd.y * uFog.y;
   float integ = abs(k) < 1e-6 ? d : (1.0 - exp(-d * k)) / k;
   float od = uFog.x * exp(-uFog.y * ro.y) * integ;
@@ -519,6 +549,12 @@ vec3 earthDisc(vec3 col, vec3 rd, vec4 m) {
 #endif
 void main() {
   vec3 rd = normalize(vDir);
+#ifdef SEA
+  gl_FragColor = vec4(waterCol(rd), 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+  return;
+#endif
 #ifdef AIRLESS
   vec3 col = vec3(0.0);
 #else
@@ -702,11 +738,18 @@ void main() {
   else if (r < 0.40) { B = 9.0; rad = 0.0032 + 0.0042 * r1; fall = 1.0 + 1.2 * r2; sp = 0.8 + 0.4 * r1; }
   else if (r < 0.82) { B = 24.0; rad = 0.0045 + 0.0065 * r1; fall = 0.9 + 1.3 * r2; sp = 0.8 + 0.4 * r1; }
   else { B = 52.0; rad = 0.009 + 0.012 * r1; fall = 0.9 + 1.2 * r2; sp = 0.8 + 0.4 * r1; }
+#ifdef SEA
+  if (drift) return;
+  fall *= 0.03; rad *= 0.6;                     // marine snow: flecks of dead plankton and dust, sinking slowly through the lamplight
+#endif
   vec3 vel = vec3(uWindV.x * sp, -fall, uWindV.z * sp);
   vec3 p = aSeed.xyz * B + vec3(uDrift.x * sp, -fall * uTime, uDrift.z * sp);
   float ph = r * 628.0;                         // each flake wanders on its own little spiral
   float ws = length(uWindV);
   vec3 fl = vec3(sin(uTime * (1.3 + r1) + ph), 0.35 * sin(uTime * (2.1 + r2) + ph * 1.7), cos(uTime * (1.1 + r2) + ph * 0.7)) * (0.10 + 0.25 * r2) * (1.0 + 0.3 * ws);      // the harder it blows, the wilder
+#ifdef SEA
+  fl *= 0.2;
+#endif
   p += fl;
   p = mod(p - cam, B) - B * 0.5 + cam;
   float a = 1.0;

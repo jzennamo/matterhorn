@@ -60,3 +60,10 @@ its own terms):
                         Astrogeology (https://astrogeology.usgs.gov)
   worlds/io/jupiter.jpg derived from "Cassini's Best Maps of Jupiter (Cylindrical
                         Map)", PIA07782, NASA/JPL/Space Science Institute
+  worlds/trench/height16.png, far16.png, detail8.png, maps.png, normal2m.jpg,
+  ortho4k.jpg, farcol.jpg
+                        derived from the Mariana Trench 6 arc-second bathymetric
+                        DEM, NOAA National Centers for Environmental Information
+                        (Lim et al. 2013), via PacIOOS; free to use and share.
+                        Seafloor detail and colour, the animals and the sunken
+                        whale and ship are made by the game

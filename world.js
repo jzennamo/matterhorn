@@ -48,6 +48,18 @@ export const WORLDS = {
     unit: 'm above datum',
     credits: 'Stereo elevation model of Io (White, Schenk, Nimmo & Hoogenboom 2014, JGR Planets) and Voyager–Galileo SSI mosaics (NASA/JPL, USGS Astrogeology) · Jupiter: Cassini colour map PIA07782 (NASA/JPL/Space Science Institute) · surface detail made up in the game',
   },
+  trench: {
+    id: 'trench', dir: './worlds/trench/', size: 28672, sea: true,
+    g: 0.14,                                // what you weigh in the water: the suit is ballasted to just sink
+    title: 'Challenger Deep · Mariana Trench',
+    eyebrow: 'Mariana Trench · Pacific Ocean · 11.33° N 142.19° E',
+    h1: 'Challenger Deep',
+    lede: 'Start on the floor of the deepest place in the ocean, 10.9 km down, and climb the inner wall of the Mariana Trench towards the islands, 4 km up. No light has ever reached here: you have your lamp, a sonar, and a thruster pack. The water is 1.5 °C and pushes on you with a thousand atmospheres, so the hard suit is made up: no real suit could go here. On the way up lie a whale skeleton and a shipwreck. The seafloor is real: depths from NOAA\'s map of the trench, built from ships\' sonar surveys.',
+    facts: [['Start', '10 954 m deep'], ['Top', '6 965 m deep'], ['Pressure', '1 090 bar'], ['Water', '1.5 °C']],
+    lat: 11.33, lon: 142.19, body: 'the Mariana Trench', night: '1.5 °C', pole: [0, 90],
+    unit: 'm deep',
+    credits: 'Mariana Trench 6 arc-second bathymetric DEM (NOAA National Centers for Environmental Information, Lim et al. 2013), via PacIOOS · seafloor detail and animals placed by the game',
+  },
 };
 
 function pick() {
@@ -69,7 +81,8 @@ export const WORLD_GLSL = `
 #ifndef WORLD_SET
 #define WORLD_SET
 #define MAPSZ ${WLD.size.toFixed(1)}
-${WLD.mars || WLD.moon || WLD.io ? '#define OFFW 1' : ''}
+${WLD.mars || WLD.moon || WLD.io || WLD.sea ? '#define OFFW 1' : ''}
+${WLD.sea ? '#define SEA 1' : ''}
 ${WLD.mars ? '#define MARS 1' : ''}
 ${WLD.moon ? '#define MOON 1' : ''}
 ${WLD.io ? '#define IO 1' : ''}

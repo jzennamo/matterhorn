@@ -6,7 +6,8 @@ import { buildClimber, buildYeti, buildHands, buildIbex, buildSheep, buildMarmot
 import { makePost } from './post.js';
 import { pad, pollPad, connectJoyCon, bluetoothOK, padConnected, padName, parseReport } from './pad.js';
 import { WLD, WID, WORLDS, goWorld } from './world.js';
-const MARS = !!WLD.mars, MOON = !!WLD.moon, IO = !!WLD.io, AIRLESS = MOON || IO, OFF = MARS || AIRLESS, GRAV = WLD.g;          // which world (OFF: anywhere but Earth, in a suit), and its gravity in Earth gravities
+import { makeSea, makeWrecks } from './sea.js';
+const MARS = !!WLD.mars, MOON = !!WLD.moon, IO = !!WLD.io, SEA = !!WLD.sea, AIRLESS = MOON || IO, OFF = MARS || AIRLESS || SEA, GRAV = WLD.g;          // which world (OFF: anywhere but Earth, in a suit), and its gravity in Earth gravities
 
 // ───────────────────────── tuning ─────────────────────────
 const CFG = {
@@ -278,12 +279,12 @@ const U = {
   uRock: { value: null }, uNormMap: { value: new THREE.Vector2(1, 0) }, uSnowAdd: { value: 0 }, uBlow: { value: 0 },
   uCloudQ: { value: 0 }, uOrtho: { value: null }, uOrthoOn: { value: 0 },
   uAurora: { value: 0 }, uStarM: { value: new THREE.Matrix3() }, uPhobos: { value: new THREE.Vector4(0, -1, 0, 0) }, uDeimos: { value: new THREE.Vector4(0, -1, 0, 0) },
-  uEuropa: { value: new THREE.Vector4() }, uGanymede: { value: new THREE.Vector4() }, uSunI: { value: 3 }, uPlume: { value: [new THREE.Vector4(), new THREE.Vector4()] }, uPlumeR: { value: new THREE.Vector4() }, uNightGlow: { value: 0 }, uLavaM: { value: null }, uJupMap: { value: null }, uJupReal: { value: 0 }, uLamp: { value: new THREE.Vector4() }, uLampDir: { value: new THREE.Vector3(0, 0, 1) },
+  uEuropa: { value: new THREE.Vector4() }, uGanymede: { value: new THREE.Vector4() }, uSunI: { value: 3 }, uPlume: { value: [new THREE.Vector4(), new THREE.Vector4()] }, uPlumeR: { value: new THREE.Vector4() }, uNightGlow: { value: 0 }, uLavaM: { value: null }, uJupMap: { value: null }, uJupReal: { value: 0 }, uPing: { value: new THREE.Vector4(0, 0, 0, -99) }, uLamp: { value: new THREE.Vector4() }, uLampDir: { value: new THREE.Vector3(0, 0, 1) },
   uHutA: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] },      // huts as boxes, for their shadows: x, z, cos, sin
   uHutB: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] },      // half length, half depth, floor height, height
 };
 // every material shares the cloud field (for cloud shadows), the aerial photo and the fresh-snow amount
-const pick = (...names) => Object.fromEntries([...names, 'uCloud', 'uWind', 'uCloudQ', 'uOrtho', 'uOrthoOn', 'uSnowAdd', 'uHutA', 'uHutB', 'uStarM', 'uLamp', 'uLampDir', 'uMoon', 'uMoonCol', 'uLight', 'uRelief', 'uRelC', 'uRelF'].map((n) => [n, U[n]]));
+const pick = (...names) => Object.fromEntries([...names, 'uCloud', 'uWind', 'uCloudQ', 'uOrtho', 'uOrthoOn', 'uSnowAdd', 'uHutA', 'uHutB', 'uStarM', 'uPing', 'uLamp', 'uLampDir', 'uMoon', 'uMoonCol', 'uLight', 'uRelief', 'uRelC', 'uRelF'].map((n) => [n, U[n]]));
 const HP = 'precision highp sampler2D;\n';
 // Footprints: the last steps, drawn into the snow by the terrain shader, and filled in again by a storm.
 const PRINTS = 64, printAt = { i: 0, stride: 0, x: 0, z: 0 };
@@ -908,6 +909,7 @@ function loadOrtho8() {
 const SUN_RA = 142 * DEG, LAT = (OFF ? WLD.lat : 45.98) * DEG;
 let starPts = null;
 function makeStars() {
+  if (SEA) return;
   import('./stars.js').then((m) => Uint8Array.from(atob(m.STARS), (c) => c.charCodeAt(0)).buffer).then((buf) => {
     const dv = new DataView(buf), n = Math.floor(buf.byteLength / 8), pos = new Float32Array(n * 3), inf = new Float32Array(n * 3), rnd = mulberry(4242);
     for (let i = 0; i < n; i++) {
@@ -1160,6 +1162,35 @@ let lampSpot = null;
 function makeLamp() {            // the shaders light the ground themselves; this spot is for the figures (the yeti, caught in the beam)
   lampSpot = new THREE.SpotLight(0xfff0d4, 0, 60, 0.50, 0.7, 1.6);
   scene.add(lampSpot); scene.add(lampSpot.target);
+  if (SEA) {          // the suit's own small floodlights, so you can see yourself; and the water swallows everything past a few tens of metres
+    suitGlow = new THREE.PointLight(0xdfefff, 0, 7, 1.4); scene.add(suitGlow);
+    scene.fog = new THREE.FogExp2(0x010407, 0.05);
+  }
+}
+// Sonar: a ping goes out from the suit at the speed of sound in sea water and paints the ground it reaches with depth contours
+let suitGlow = null, pingT = -99, sea = null, wrecks = null, seaLook = 0;
+const seen = new Set();
+function updateSea(dt) {
+  const play = S.mode === 'play', c = play ? S.pos : camera.position;
+  sea.update(dt, U.uTime.value, c, !play ? 0 : S.air && S.vy > 0.3 ? 2 : S.moving ? 1 : 0);
+  if (!play) { if (U.uTime.value > 0.8 && U.uTime.value - pingT > 6.5) sonarPing(true); return; }          // on the title screen the sonar shows the trench
+  if ((seaLook -= dt) > 0) return;
+  seaLook = 0.4;
+  camera.getWorldDirection(_vd);
+  const site = wrecks && wrecks.sites.find((q) => !seen.has(q.name) && Math.hypot(q.x - S.pos.x, q.z - S.pos.z) < q.r * 0.7);
+  if (site) { seen.add(site.name); toast(site.info, 6500); return; }
+  const sp = sea.spotted(camera.position, _vd);
+  if (sp && !seen.has(sp.name)) { seen.add(sp.name); toast(`${sp.info} · ${sea.species.filter((q) => seen.has(q.name)).length} of ${sea.species.length} kinds seen`, 5200); }
+}
+function sonarPing(quiet) {
+  const t = U.uTime.value;
+  if (t - pingT < 1.2) return;
+  pingT = t; if (S.mode === 'play') S.pings = (S.pings || 0) + 1;
+  const o = S.mode === 'play' ? S.pos : camera.position;
+  U.uPing.value.set(o.x, o.y + 1.5, o.z, t);
+  if (quiet) return;
+  sfx.ping(1180, 1.1, 0.13); sfx.ping(1180, 0.7, 0.035, 0.55); sfx.ping(1180, 0.5, 0.012, 1.3);          // the ping, and its echoes off the walls
+  if (!S.toldPing) { S.toldPing = true; toast('Sonar: contours every 20 m, brighter every 100 m, out to about 3 km', 3600); }
 }
 function toggleLamp() {
   if (S.mode !== 'play') return;
@@ -1167,16 +1198,17 @@ function toggleLamp() {
   toast(S.lamp ? 'Headlamp on' : 'Headlamp off', 1400);
 }
 function updateLamp() {
-  const on = S.lamp && S.mode === 'play' && !S.deep;
-  U.uLamp.value.w = on ? 8 : 0;
-  if (lampSpot) lampSpot.intensity = on ? 260 : 0;
+  const on = S.lamp && S.mode === 'play' && !S.deep, LW = SEA ? 11 : 8;
+  U.uLamp.value.w = on ? LW : 0;
+  if (lampSpot) lampSpot.intensity = on ? (SEA ? 35 : 260) : 0;
+  if (suitGlow) { suitGlow.intensity = S.mode === 'play' ? 9 : 0; suitGlow.position.set(S.pos.x, S.pos.y + 1.4, S.pos.z); }
   if (!on) return;
   const d = U.uLampDir.value;
-  if (S.fp) { camera.getWorldDirection(d); U.uLamp.value.set(camera.position.x, camera.position.y + 0.08, camera.position.z, 8); }
+  if (S.fp) { camera.getWorldDirection(d); U.uLamp.value.set(camera.position.x, camera.position.y + 0.08, camera.position.z, LW); }
   else {
     const pt = S.moveKind === 'climb' ? 0.25 : -0.20, c = Math.cos(pt);       // on a wall you look up it
     d.set(Math.sin(S.heading) * c, Math.sin(pt), Math.cos(S.heading) * c);
-    U.uLamp.value.set(S.pos.x + d.x * 0.25, S.pos.y + 1.72, S.pos.z + d.z * 0.25, 8);
+    U.uLamp.value.set(S.pos.x + d.x * 0.25, S.pos.y + 1.72, S.pos.z + d.z * 0.25, LW);
   }
   if (lampSpot) { lampSpot.position.set(U.uLamp.value.x, U.uLamp.value.y, U.uLamp.value.z); lampSpot.target.position.copy(lampSpot.position).addScaledVector(d, 10); lampSpot.target.updateMatrixWorld(); }
 }
@@ -1558,9 +1590,9 @@ const _q1 = new THREE.Quaternion(), _v3 = new THREE.Vector3();
 function makeClimber() {
   Object.assign(climber, buildClimber(OFF)); scene.add(climber.group);
   fpRig = buildHands(OFF);
-  if (MARS) fpRig.hemi.color.set(0xe2b48a); else if (MOON) fpRig.hemi.color.set(0x8a8784); else if (IO) fpRig.hemi.color.set(0x9a8c5c);
+  if (MARS) fpRig.hemi.color.set(0xe2b48a); else if (MOON) fpRig.hemi.color.set(0x8a8784); else if (IO) fpRig.hemi.color.set(0x9a8c5c); else if (SEA) fpRig.hemi.color.set(0x1c2a30);
   sunLight = new THREE.DirectionalLight(0xffffff, 1); scene.add(sunLight); scene.add(sunLight.target);
-  hemi = IO ? new THREE.HemisphereLight(0x100f0c, 0x8f7f4a, 1) : MOON ? new THREE.HemisphereLight(0x101012, 0x8a8580, 1) : MARS ? new THREE.HemisphereLight(0xe2b48a, 0x5a3a28, 1) : new THREE.HemisphereLight(0x9fc4ff, 0x4a4238, 1); scene.add(hemi);
+  hemi = SEA ? new THREE.HemisphereLight(0x0a1820, 0x0a0c0c, 1) : IO ? new THREE.HemisphereLight(0x100f0c, 0x8f7f4a, 1) : MOON ? new THREE.HemisphereLight(0x101012, 0x8a8580, 1) : MARS ? new THREE.HemisphereLight(0xe2b48a, 0x5a3a28, 1) : new THREE.HemisphereLight(0x9fc4ff, 0x4a4238, 1); scene.add(hemi);
 }
 
 const anchors = [];
@@ -1650,7 +1682,7 @@ const S = {
   sunk: false, deep: false, under: false, rap: null,
   tools: false, lamp: false, warnLamp: false, upright: false, tumble: null, risk: 0, slips: 0, warnSlip: -99, slipT: 0, surf: '', grade: '', stance: false, falls: 0, anchorsUsed: 0, done: false, nights: 0, nightSeen: false, summitMs: 0,
   warnYetiTree: -99, tree: null, nearTree: null, treeT: 0, warnTree: -99, near: 0.3, downT: 0, warnDown: -99, faceIn: 0, faceHold: 0, faceYaw: 0, faceSign: 1, warnVI: -99, warnLoose: -99, warnIce: -99, warnNight: false,
-  wx: 'clear', wxTimer: 150, snowAdd: 0, w: AIRLESS ? { cloud: 0, dim: 0, fog: Math.log(1e-9), ff: 1 / 11000, snow: 0, wind: 0 } : OFF ? { cloud: 0.06, dim: 0, fog: Math.log(4.5e-5), ff: 1 / 11000, snow: 0, wind: 0.2 } : { cloud: 0.12, dim: 0, fog: Math.log(1.1e-4), ff: 1 / 2500, snow: 0, wind: 0.2 },
+  wx: 'clear', wxTimer: 150, snowAdd: 0, w: AIRLESS || SEA ? { cloud: 0, dim: 0, fog: Math.log(1e-9), ff: 1 / 11000, snow: 0, wind: 0 } : OFF ? { cloud: 0.06, dim: 0, fog: Math.log(4.5e-5), ff: 1 / 11000, snow: 0, wind: 0.2 } : { cloud: 0.12, dim: 0, fog: Math.log(1.1e-4), ff: 1 / 2500, snow: 0, wind: 0.2 },
 };
 // Weather states. fog is ln(density at sea level), ff its falloff per metre: 'sea' is a cloud layer you can climb out of.
 const WX = {
@@ -1667,11 +1699,12 @@ if (MARS) Object.assign(WX, {          // dust instead of snow; water-ice fog ly
   sea:      { name: 'Plains fog', cloud: 0.10, dim: 0.03, fog: Math.log(0.8),    ff: 1 / 250,   snow: 0,    wind: 0.1,  msg: 'Water-ice fog is lying on the plains' },
   storm:    { name: 'Dust storm', cloud: 0.25, dim: 0.85, fog: Math.log(0.014),  ff: 1 / 11000, snow: 1,    wind: 1,    msg: 'A dust storm is rolling in' },
 });
-if (AIRLESS) for (const k in WX) WX[k] = { name: 'Vacuum', cloud: 0, dim: 0, fog: Math.log(1e-9), ff: 1 / 11000, snow: 0, wind: 0, msg: `There is no weather on ${WLD.body}` };          // no air: no weather, no haze
+if (SEA) for (const k in WX) WX[k] = { name: 'Still water', cloud: 0, dim: 0, fog: Math.log(1e-9), ff: 1 / 11000, snow: 0, wind: 0, msg: 'No weather reaches the bottom of the sea' };
+else if (AIRLESS) for (const k in WX) WX[k] = { name: 'Vacuum', cloud: 0, dim: 0, fog: Math.log(1e-9), ff: 1 / 11000, snow: 0, wind: 0, msg: `There is no weather on ${WLD.body}` };          // no air: no weather, no haze
 const WX_ORDER = ['clear', 'fair', 'overcast', 'sea', 'storm'];
 const WX_NEXT = { clear: ['fair', 'fair', 'sea'], fair: ['clear', 'clear', 'overcast'], overcast: ['fair', 'storm', 'storm'], sea: ['clear', 'fair'], storm: ['overcast', 'fair'] };
 function setWeather(k, manual, dur) { S.wx = k; S.wxTimer = dur || (manual ? 400 : 100 + Math.random() * 160); if (manual) S.wxQ.length = 0; wxFill(); toast(WX[k].msg); }
-const cycleWeather = () => setWeather(WX_ORDER[(WX_ORDER.indexOf(S.wx) + 1) % WX_ORDER.length], true);
+const cycleWeather = () => SEA ? sonarPing() : setWeather(WX_ORDER[(WX_ORDER.indexOf(S.wx) + 1) % WX_ORDER.length], true);
 const keys = new Set();
 const touch = { run: false, mx: 0, mz: 0, moveId: null, lookId: null, ox: 0, oy: 0, lx: 0, ly: 0 };
 let POI = [], TP = [];
@@ -1752,6 +1785,10 @@ function treeShake(t) {                 // how hard, and which way, this tree is
   _sk.x = on ? u.z : 0; _sk.z = on ? u.w : 0; return _sk;
 }
 function jump() {
+  if (SEA) {          // the thruster pack: a kick up off the bottom, and holding Space keeps it firing (it runs on your suit power)
+    if (S.mode !== 'play' || S.fall || S.rap || S.deep || S.stamina < 3) return;
+    S.air = true; S.vy = Math.max(S.vy, 2.2); S.stamina -= 3; S.thrustT = 0.6; return;
+  }
   if (S.mode !== 'play' || S.fall || S.air || S.deep || S.rap) return;
   if (S.tree) { const t = S.tree; S.tree = null; S.air = true; S.vy = 4.5; S.pos.x += Math.sin(t.ang) * 0.6; S.pos.z += Math.cos(t.ang) * 0.6; return; }
   if (S.moveKind === 'climb' || (S.moveKind === 'ice' && S.slopeDeg >= 40)) return startFall(roped() ? 'You jumped off the wall!' : 'You jumped off the wall, and there is no rope!');
@@ -1995,6 +2032,7 @@ function updatePlayer(dt) {
     else if (S.tools && kind === 'walk' && !sf.snow) v *= 0.88;
     if (kind === 'climb' && hardDeg >= 62) v *= hardDeg >= 74 ? 0.5 : 0.72;
     if (kind === 'climb' || kind === 'scramble') v *= 1 - 0.22 * slabK;
+    if (SEA) v *= S.air ? 0.85 : 0.7;          // wading through water
     if (kind === 'climb' && hardDeg >= 74 && !ropedNow && grade > 0.2) {              // grade VI: not without a rope
       v = 0;
       if (S.t - S.warnVI > 6) { S.warnVI = S.t; toast(isTouch ? 'Too hard to solo. Place an anchor and climb on the rope.' : 'Too hard to solo. Place an anchor (E) and climb on the rope.', 3200); }
@@ -2056,6 +2094,7 @@ function updatePlayer(dt) {
     dSt = kind === 'swim' ? -4 : kind === 'sink' ? 0 : nearAnchor ? 16 : S.stance ? 11 : kind === 'walk' ? 18 * altF : kind === 'scramble' || kind === 'steep' ? 5 * altF : kind === 'ice' ? (S.tools ? 1.5 : -2) : (slopeDeg < 60 ? 0.8 : -1.8) + 1.6 * (S.grip || 0);      // hanging on good holds, you can nearly rest
     if (kind === 'walk') S.health = Math.min(CFG.healthMax, S.health + 1.5 * dt);
   }
+  if (SEA && S.air) dSt = Math.min(dSt, 0);          // no getting your breath back while the thrusters are carrying you
   S.stamina = clamp(S.stamina + dSt * dt, 0, stMax());
   const ground = hAt(p.x, p.z);
   if (deep) {
@@ -2066,7 +2105,13 @@ function updatePlayer(dt) {
       if (S.health <= 0) die('You sank and drowned. Back to your last anchor.');
     } else p.y = Math.max(ground, lerp(p.y, wl - 1.42, Math.min(1, dt * 5)));
   } else if (S.air) {
-    S.vy -= 19 * GRAV * dt; p.y += S.vy * dt;
+    if (SEA) {          // in water: you sink slowly, the thrusters push you up, and the water brakes both
+      S.thrustT = Math.max(0, (S.thrustT || 0) - dt);
+      const th = (keys.has('Space') || pad.btn[0] || S.thrustT > 0) && S.stamina > 0 && p.y - ground < 60;
+      S.vy += ((th ? 5.6 : 0) - 19 * GRAV) * dt; S.vy *= Math.exp(-1.6 * dt);
+      if (th) S.stamina = Math.max(0, S.stamina - 6 * dt);
+    } else S.vy -= 19 * GRAV * dt;
+    p.y += S.vy * dt;
     if (p.y <= ground) {
       const hit = -S.vy; p.y = ground; S.air = false; S.vy = 0;
       if (hit > 12) { S.health -= (hit - 12) * 5; flash(0.4); if (S.health <= 0) die('That landing was too hard. Back to your last anchor.'); else toast('Hard landing'); }
@@ -2081,10 +2126,10 @@ function updatePlayer(dt) {
   if (S.stamina <= 0 && (kind === 'climb' || kind === 'ice') && !S.air && !S.fall) startFall(ropedNow ? 'You slipped!' : 'You slipped, and there is no rope!');
   // night out in the open is cold
   const night = U.uSun.value.y < -0.03;
-  if (U.uSun.value.y > 0.1) S.warnLamp = false;
+  if (U.uSun.value.y > 0.1 || SEA) S.warnLamp = false;
   else if (U.uSun.value.y < 0.0 && !S.lamp && !S.warnLamp) { S.warnLamp = true; toast(isTouch ? 'It is getting dark. Tap Lamp for your headlamp.' : 'It is getting dark. J switches your headlamp on.', 4200); }
-  if (night && S.summited && !S.done) S.nightSeen = true;
-  if (night && !inHut && (OFF || p.y > 2400)) {
+  if (night && S.summited && !S.done && !SEA) S.nightSeen = true;
+  if (night && !inHut && !SEA && (OFF || p.y > 2400)) {
     S.health -= 0.55 * (1 + storm) * dt;
     if (!S.warnNight) { S.warnNight = true; toast(OFF ? (isTouch ? `Night: ${WLD.night}. Your suit heater is draining you: get to a shelter.` : `Night: ${WLD.night}. Your suit heater is draining you: get to a shelter and rest (B).`) : isTouch ? 'Night. The cold is draining you: get to a hut.' : 'Night. The cold is draining you: get to a hut and bivouac (B).', 4600); }
     if (S.health <= 0) die(OFF ? 'Your suit heater gave out in the night. Back to your last anchor.' : 'You froze in the night. Back to your last anchor.');
@@ -2095,14 +2140,15 @@ function updatePlayer(dt) {
     if (q.hut && d < 30 && S.anchorsLeft < CFG.anchors) { S.anchorsLeft = CFG.anchors; S.respawn.copy(p); S.safe.copy(p); }
     if (q.summit && d < 14 && !S.summited) {
       S.summited = true; S.summitMs = S.playMs; S.respawn.copy(p);
-      if (IO) showCard(`Boösaule · ${Math.round(q.y).toLocaleString('en').replace(',', ' ')} m`, 'Summit', `You climbed the highest mountain on Io in ${fmtTime(S.summitMs)}: ${Math.round(q.y - POI[0].y).toLocaleString('en').replace(',', ' ')} m from base camp, ${Math.round(q.y / 1000)} km above the plains. Look west: Jupiter, which was hidden behind the mountain the whole way up, now stands clear of the horizon. Every Io afternoon the sun sets behind it: stay, and watch it go.`, 'Start down', true);
+      if (SEA) showCard(`Inner-wall crest · ${Math.round(-q.y).toLocaleString('en').replace(',', ' ')} m deep`, 'Top of the climb', `You climbed out of the Challenger Deep in ${fmtTime(S.summitMs)}: ${Math.round(q.y - POI[0].y).toLocaleString('en').replace(',', ' ')} m up the inner wall of the Mariana Trench. Above you is still ${(-q.y / 1000).toFixed(1)} km of water. To the north the wall keeps rising, all the way to the Mariana Islands and Guam. On the way you found ${sea ? sea.species.filter((q) => seen.has(q.name)).length : 0} of the ${sea ? sea.species.length : 15} kinds of animal that live down here. Now get back down to the lander base.`, 'Start down');
+      else if (IO) showCard(`Boösaule · ${Math.round(q.y).toLocaleString('en').replace(',', ' ')} m`, 'Summit', `You climbed the highest mountain on Io in ${fmtTime(S.summitMs)}: ${Math.round(q.y - POI[0].y).toLocaleString('en').replace(',', ' ')} m from base camp, ${Math.round(q.y / 1000)} km above the plains. Look west: Jupiter, which was hidden behind the mountain the whole way up, now stands clear of the horizon. Every Io afternoon the sun sets behind it: stay, and watch it go.`, 'Start down', true);
       else if (MOON) showCard(`Hadley Delta · ${Math.round(q.y).toLocaleString('en').replace(',', ' ')} m`, 'Summit', `You climbed Hadley Delta in ${fmtTime(S.summitMs)}: ${Math.round(q.y - POI[0].y).toLocaleString('en').replace(',', ' ')} m up from Falcon's landing site. Below you Hadley Rille winds across the plain; over it stands Mons Hadley, and above everything hangs the Earth. Now get back down to the supply depot.`, 'Start down');
       else if (OFF) showCard(`Rim · ${Math.round(q.y).toLocaleString('en').replace(',', ' ')} m`, 'Top of the escarpment', `You climbed the Olympus Mons escarpment in ${fmtTime(S.summitMs)}: ${Math.round(q.y - POI[0].y).toLocaleString('en').replace(',', ' ')} m up from the plains. Behind you the volcano keeps rising, gently, for another 250 km to the caldera at 21 km. Now get back down to the supply depot before the night cold.`, 'Start down');
       else showCard('Gipfel · 4 476 m', 'Summit', `You stood on top of the Matterhorn after ${fmtTime(S.summitMs)}. That is half the climb: now get back down to the Hörnli hut before dark. The rope (${isTouch ? 'Rope button' : 'R'}) gets you down the steep steps.`, 'Start down');
     }
     if (q === POI[1] && S.summited && !S.done && d < 30) {
       S.done = true; const ms = S.playMs;
-      showCard(OFF ? `${POI[1].name} · ${Math.round(POI[1].y).toLocaleString('en').replace(',', ' ')} m` : 'Hörnlihütte · 3 260 m', 'Down safe', `Up and back in ${fmtTime(ms)} (summit after ${fmtTime(S.summitMs)}). Falls: ${S.falls}. Anchors placed: ${S.anchorsUsed}. Back before dark: ${S.nightSeen || S.nights ? 'no' : 'yes'}${S.nights ? `, after ${S.nights} night${S.nights > 1 ? 's' : ''} in a hut` : ''}.`, 'Keep exploring');
+      showCard(OFF ? `${POI[1].name} · ${Math.round(SEA ? -POI[1].y : POI[1].y).toLocaleString('en').replace(',', ' ')} m${SEA ? ' deep' : ''}` : 'Hörnlihütte · 3 260 m', 'Down safe', `Up and back in ${fmtTime(ms)} (summit after ${fmtTime(S.summitMs)}). Falls: ${S.falls}. Anchors placed: ${S.anchorsUsed}. ${SEA ? 'Sonar pings: ' + (S.pings || 0) : `Back before dark: ${S.nightSeen || S.nights ? 'no' : 'yes'}`}${S.nights ? `, after ${S.nights} night${S.nights > 1 ? 's' : ''} in a hut` : ''}.`, 'Keep exploring');
     }
   }
 }
@@ -2168,6 +2214,13 @@ function updateCamera(dt) {
       camera.position.set(bx - 1800 + Math.sin(a) * 1500, -1100 + Math.sin(a * 0.7) * 250, bz - 2600 + Math.cos(a) * 600);
       camera.position.y = Math.max(camera.position.y, hAt(camera.position.x, camera.position.z) + 150);
       camera.lookAt(P.rim[0], 900, P.rim[1]);
+      return;
+    }
+    if (SEA && wrecks) {          // drift slowly round the wreck; the sonar pings paint it out of the dark
+      const w = wrecks.sites[2], a = S.orbit * 0.6;
+      camera.position.set(w.x + Math.sin(a) * 60, 0, w.z + Math.cos(a) * 60);
+      camera.position.y = Math.max(w.y + 14 + Math.sin(a * 1.3) * 4, hAt(camera.position.x, camera.position.z) + 6);
+      camera.lookAt(w.x, w.y + 3, w.z);
       return;
     }
     if (OFF) {          // swing along the foot of the escarpment, looking up the face
@@ -2400,19 +2453,20 @@ function updateSky(dt) {
   S.snowAdd = OFF ? 0 : clamp(S.snowAdd + dt * (W.snow > 0.6 ? 1 / 140 : -(0.3 + Math.max(0, u)) / 500), 0, 1);
   U.uSnowAdd.value = S.snowAdd;
   const st = W.dim, day = sstep(-0.06, 0.08, u), warm = Math.pow(sstep(0, 0.6, u), 0.8), I = 3.3 * day * (1 - 0.9 * st);
-  if (AIRLESS) { const J = (IO ? 3.0 * (1 - jupiterCover()) : 3.6) * sstep(-0.012, 0.012, u); U.uSunCol.value.set(J, J * 0.985, J * 0.96); }          // (on Io the sun is five times further off, but your eyes adjust; it goes out when it passes behind Jupiter)          // no air at all: a white sun from the moment it clears the horizon
+  if (SEA) U.uSunCol.value.set(0, 0, 0);          // no daylight gets below about 1 000 m
+  else if (AIRLESS) { const J = (IO ? 3.0 * (1 - jupiterCover()) : 3.6) * sstep(-0.012, 0.012, u); U.uSunCol.value.set(J, J * 0.985, J * 0.96); }          // (on Io the sun is five times further off, but your eyes adjust; it goes out when it passes behind Jupiter)          // no air at all: a white sun from the moment it clears the horizon
   else if (OFF) U.uSunCol.value.set(I * 0.92, I * lerp(0.80, 0.88, warm), I * lerp(0.70, 0.80, warm));          // thin air: a whiter sun, even low down
   else U.uSunCol.value.set(I, I * lerp(0.36, 0.95, warm), I * lerp(0.12, 0.86, warm));
   U.uStorm.value = st;
   U.uFog.value.set(Math.exp(W.fog) * (1 + W.snow * (0.9 * S.gust + 0.3 * Math.sin(S.t * 0.23) * Math.sin(S.t * 0.071))), W.ff);      // in a storm the murk thickens with every gust
   U.uCloud.value = W.cloud;
-  S.shaft = AIRLESS ? 0 : sstep(0.0, 0.14, u) * (1 - st) * (1 - 0.55 * W.cloud);          // shafts need air to show in
+  S.shaft = AIRLESS || SEA ? 0 : sstep(0.0, 0.14, u) * (1 - st) * (1 - 0.55 * W.cloud);          // shafts need air to show in
   updateStars(); updateMoon(u, st, W.cloud); updateWanderers(dt, u, st);
   // snowfall: the wind carries it, so its drift is summed here: a gust then bends the streaks instead of jumping the flakes
   const wg = W.wind + 0.6 * S.gust, ws = 2 + 13 * wg, SU = snowMat.uniforms;
-  SU.uWindV.value.set(ws * 0.95, 0, ws * 0.31);
+  if (SEA) SU.uWindV.value.set(0.05, 0, 0.02); else SU.uWindV.value.set(ws * 0.95, 0, ws * 0.31);          // in the Deep only a slow current moves the water
   SU.uDrift.value.addScaledVector(SU.uWindV.value, dt);
-  SU.uAmount.value = sstep(0.08, 0.85, W.snow);
+  SU.uAmount.value = SEA ? 0.6 : sstep(0.08, 0.85, W.snow);
   SU.uView.value.set(camera.aspect, renderer.domElement.height);
   U.uBlow.value = sstep(0.55, 1.05, wg);                                     // loose snow runs over the surface in a gale
   SU.uSpin.value = U.uBlow.value * Math.max(sstep(0.1, 0.4, S.snowAdd), sstep(2850, 3050, camera.position.y));
@@ -2421,9 +2475,9 @@ function updateSky(dt) {
     const mc = U.uMoonCol.value;
     sunLight.position.copy(S.pos).addScaledVector(U.uLight.value, 50); sunLight.target.position.copy(S.pos);
     sunLight.color.setRGB(U.uSunCol.value.x + mc.x, U.uSunCol.value.y + mc.y, U.uSunCol.value.z + mc.z); sunLight.intensity = vis * 0.9;
-    hemi.intensity = AIRLESS ? 0.05 + 0.25 * sstep(-0.01, 0.2, u) : 0.25 + 1.3 * day * (1 - 0.5 * st) + 0.3 * U.uMoon.value.w;          // the Moon: no sky light, only what bounces off the ground
+    hemi.intensity = SEA ? 0.04 : AIRLESS ? 0.05 + 0.25 * sstep(-0.01, 0.2, u) : 0.25 + 1.3 * day * (1 - 0.5 * st) + 0.3 * U.uMoon.value.w;          // the Moon: no sky light, only what bounces off the ground
   }
-  if (AIRLESS) wind.set(0); else wind.set(0.03 + 0.10 * (OFF ? 0.5 : sstep(2500, 4400, camera.position.y)) + 0.45 * Math.max(0, W.wind - 0.2) + 0.5 * S.gust);
+  if (AIRLESS || SEA) wind.set(SEA ? 0.025 : 0); else wind.set(0.03 + 0.10 * (OFF ? 0.5 : sstep(2500, 4400, camera.position.y)) + 0.45 * Math.max(0, W.wind - 0.2) + 0.5 * S.gust);
 }
 
 const wind = {
@@ -2969,6 +3023,7 @@ function updateGPS() {
 const SIGN = { walk: ['Wanderweg', 'T1', 'walk'], scramble: ['Bergweg', 'T4 · hands on', 'scramble'], steep: ['Bergweg', 'T4 · on foot', 'scramble'], climb: ['Alpine Route', 'AD', 'climb'], fall: ['Falling', '!', 'climb'], swim: ['Swimming', '4 °C', 'climb'], sink: ['Sinking', '!', 'climb'], ice: ['Firn & ice', 'crampons', 'climb'], rappel: ['Abseil', '50 m rope', 'climb'], tree: ['Tree', '', 'scramble'] };
 if (MARS) Object.assign(SIGN, { walk: ['Open ground', 'easy', 'walk'], scramble: ['Talus', 'hands on', 'scramble'], steep: ['Talus', 'steep', 'scramble'], climb: ['Lava cliff', 'climb', 'climb'] });
 if (IO) Object.assign(SIGN, { walk: ['Sulfur crust', 'easy', 'walk'], scramble: ['Talus', 'hands on', 'scramble'], steep: ['Talus', 'steep', 'scramble'], climb: ['Rock face', 'climb', 'climb'] });
+if (SEA) Object.assign(SIGN, { walk: ['Mud', 'easy', 'walk'], scramble: ['Rubble', 'hands on', 'scramble'], steep: ['Rubble', 'steep', 'scramble'], climb: ['Rock wall', 'climb', 'climb'] });
 if (MOON) Object.assign(SIGN, { walk: ['Regolith', 'easy', 'walk'], scramble: ['Talus', 'hands on', 'scramble'], steep: ['Talus', 'steep', 'scramble'], climb: ['Rock face', 'climb', 'climb'] });
 function flash(a) { const el = $('flash'); el.style.transition = 'none'; el.style.opacity = a; requestAnimationFrame(() => { el.style.transition = 'opacity 1.2s'; el.style.opacity = 0; }); }
 // where you are: Swiss grid on Earth, latitude and longitude on Mars
@@ -2987,6 +3042,7 @@ function placeName() {
   for (const q of POI) { const d = Math.hypot(q.x - p.x, q.z - p.z); if (d < q.r && d < bd) { bd = d; best = q.name; } }
   if (best) return best;
   if (S.mode === 'fly') return 'Drone view';
+  if (SEA) { const sl = S.slopeDeg; return p.y < -10850 ? 'Challenger Deep' : p.y < -10500 ? 'Trench floor' : p.y > -7200 ? 'Inner-wall crest' : sl > 40 ? 'Fault scarp' : 'Inner wall'; }
   if (IO) { const sl = S.slopeDeg; return p.y > 16500 ? 'Boösaule summit' : sl > 32 ? 'South-east scarp' : p.y < 7000 ? 'Lower Boösaule' : 'Boösaule Montes'; }
   if (MOON) { const sl = S.slopeDeg; return p.y < -2010 ? 'Hadley Rille' : p.y < -1820 && sl < 10 ? 'Palus Putredinis' : p.y > 1300 ? 'Hadley Delta summit' : sl > 18 ? 'Hadley Delta' : 'Apennine bench'; }
   if (OFF) { const sl = S.slopeDeg; return sl > 48 ? 'Lava cliff' : p.y < -800 ? 'Amazonis plains' : p.y > 6250 ? 'Escarpment rim' : sl > 25 ? 'Escarpment face' : 'Lava bench'; }
@@ -2999,7 +3055,7 @@ function placeName() {
 function updateHUD() {
   document.body.classList.toggle('fp', S.fp && S.mode === 'play');
   const p = S.mode === 'fly' ? S.flyPos : S.pos;
-  $('alt').textContent = Math.round(p.y).toLocaleString('en').replace(',', ' ');
+  $('alt').textContent = Math.round(SEA ? -p.y : p.y).toLocaleString('en').replace(',', ' ');
   $('place').textContent = placeName();
   $('coords').textContent = coordText(p);
   const hh = Math.floor(S.hour), mm = Math.floor((S.hour - hh) * 60);
@@ -3011,8 +3067,8 @@ function updateHUD() {
     $('fc').textContent = S.atHut && S.mode === 'play' && S.started ? lunarTime().replace(/^no weather, ever\. /, '') : '';
   } else {
   $('clock').textContent = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
-  $('wx').textContent = WX[S.wx].name + (U.uSun.value.y < -0.05 ? ' · night' : '');
-  $('fc').textContent = S.atHut && S.mode === 'play' && S.started ? `Forecast: ${forecast()}` : '';
+  $('wx').textContent = SEA ? `${Math.round(1.013 - p.y * 0.0993).toLocaleString('en').replace(',', ' ')} bar · 1.5 °C` : WX[S.wx].name + (U.uSun.value.y < -0.05 ? ' · night' : '');          // sea water: about a bar more every 10 m
+  $('fc').textContent = S.atHut && S.mode === 'play' && S.started && !SEA ? `Forecast: ${forecast()}` : '';
   }
   const [nm, grade, cls] = SIGN[S.mode === 'fly' ? 'walk' : S.moveKind === 'steep' && S.surf === 'ice' ? 'ice' : S.moveKind];
   $('sign').className = `sign ${cls}`; $('signName').textContent = S.mode === 'fly' ? 'Drone' : nm; $('signGrade').textContent = S.mode === 'fly' ? '' : S.moveKind === 'tree' && S.tree ? `${S.tree.up.toFixed(0)} m up` : S.moveKind === 'climb' ? `UIAA ${S.grade}` : S.moveKind === 'ice' ? (S.tools ? 'crampons on' : 'no crampons!') : S.surf === 'ice' ? 'on foot' : S.surf === 'snow' ? 'snow' : grade;
@@ -3418,7 +3474,7 @@ function bindInput() {
     else if (e.code === 'Space') jump();
     else if (e.code === 'KeyV') toggleView();
     else if (e.code === 'KeyF') toggleFly();
-    else if (e.code === 'KeyM') cycleWeather();
+    else if (e.code === 'KeyM' || (SEA && e.code === 'KeyO')) cycleWeather();
     else if (e.code === 'KeyQ') toggleGPS();
     else if (e.code === 'KeyR') toggleRappel();
     else if (e.code === 'KeyX') toggleTools();
@@ -3508,14 +3564,14 @@ function bindInput() {
 function startGame(saved) {
   wind.start();
   document.body.classList.add('playing');
-  S.mode = 'play'; S.started = true; S.paused = false; S.playMs = 0; S.summited = false; S.done = false; S.falls = 0; S.slips = 0; S.upright = false; $('bGait').classList.remove('active'); S.lamp = false; S.warnLamp = false; $('bLamp').classList.remove('active'); S.moonT = 0; S.anchorsUsed = 0; S.anchorsBack = 0; S.nights = 0; S.nightSeen = false; S.fatigue = 0; S.fatWarn = 100; S.spentOut = false;
+  S.mode = 'play'; S.started = true; S.paused = false; S.playMs = 0; S.summited = false; S.done = false; S.falls = 0; S.slips = 0; S.upright = false; $('bGait').classList.remove('active'); S.lamp = SEA; S.warnLamp = false; $('bLamp').classList.toggle('active', SEA); S.moonT = 0; S.anchorsUsed = 0; S.anchorsBack = 0; S.nights = 0; S.nightSeen = false; S.fatigue = 0; S.fatWarn = 100; S.spentOut = false;
   S.wxQ.length = 0; wxFill(); S.verglas = 0; S.buzz = 0; S.atHut = true; S.saveT = 0;
   S.fp = !PREF.third;
   if (saved) { restoreGame(saved); toast(AIRLESS ? `Climb resumed: day ${S.day.n}` : `Climb resumed: day ${S.day.n}, ${fmtHM(S.hour)}`, 4200); return; }
   const s = POI[0]; teleport([s.x + 8, s.z + 8], [POI[3].x, POI[3].z]);
   S.day = newDay(1); S.dayPrev.copy(S.pos);
   if (!OFF) yetiPlace(POI[1].x, POI[1].z, 200, 650);
-  toast(IO ? 'Follow the orange and white marker poles up the south-east face of Boösaule. Jupiter is hidden behind the mountain until you reach the top' : MOON ? 'Follow the orange and white marker poles from Hadley Base, past Falcon, up Hadley Delta to the summit' : OFF ? 'Follow the orange and white marker poles from base camp up the escarpment to the rim' : 'Follow the blue and white poles from the Hörnli hut to the summit', 5200);
+  toast(SEA ? (isTouch ? 'Follow the orange and white marker poles up the inner wall of the trench. Sonar shows the ground beyond your lamp; Jump fires the thrusters' : 'Follow the orange and white marker poles up the inner wall of the trench. M sends a sonar ping; hold Space for the thrusters') : IO ? 'Follow the orange and white marker poles up the south-east face of Boösaule. Jupiter is hidden behind the mountain until you reach the top' : MOON ? 'Follow the orange and white marker poles from Hadley Base, past Falcon, up Hadley Delta to the summit' : OFF ? 'Follow the orange and white marker poles from base camp up the escarpment to the rim' : 'Follow the blue and white poles from the Hörnli hut to the summit', 5200);
   saveGame();
 }
 
@@ -3555,7 +3611,7 @@ function tick(dt) {
   if (S.mode === 'play') {
     S.playMs += dt * 1000; updatePlayer(dt);
     if (!S.fall && !S.rap && !S.tree && !S.deep) {
-      const hitH = !S.air && hutPush(S.pos, 0.45), hitB = boulderPush(S.pos, 0.34);
+      const hitH = !S.air && hutPush(S.pos, 0.45), hitB = boulderPush(S.pos, 0.34) || (!!wrecks && wrecks.push(S.pos, 0.45));
       if ((hitH || hitB) && !S.air) S.pos.y = hAt(S.pos.x, S.pos.z);
     }
     updateHazards(dt); S.saveT += dt; if (S.saveT > 20) saveGame();
@@ -3564,6 +3620,7 @@ function tick(dt) {
   trackRecord();
   updateYeti(dt);
   if (!OFF) updateFauna(dt);
+  if (sea) updateSea(dt);
   if (yeti.placed && !yeti.fall) { const hitH = hutPush(yeti.pos, 1.3), hitB = boulderPush(yeti.pos, 0.8); if (hitH || hitB) yeti.pos.y = hAt(yeti.pos.x, yeti.pos.z); }
   updateCamera(dt);
   camera.updateMatrixWorld();
@@ -3608,11 +3665,15 @@ function initWorldUI() {
     b.addEventListener('click', () => goWorld(b.dataset.world));
   }
   if (!OFF) return;
+  if (SEA) for (const dt of document.querySelectorAll('#help dt, .help dt, dt')) {          // in the sea, M is the sonar and Space the thrusters
+    if (/^M\b/.test(dt.textContent)) { dt.innerHTML = 'M or O <i>· Sonar</i>'; if (dt.nextElementSibling) dt.nextElementSibling.textContent = 'Send a sonar ping: depth contours light up the ground (and anything lying on it) out to about 3 km.'; }
+    else if (/^Space\b/.test(dt.textContent) && dt.nextElementSibling) dt.nextElementSibling.textContent = 'Thrusters: a kick up off the bottom, and they keep firing while you hold it. They run on your suit power (the stamina bar).';
+  }
   document.body.classList.add('suit');
-  $('bGps').textContent = 'Visor'; document.querySelector('#gps .gTop span').textContent = IO ? 'Visor · Galileo' : MOON ? 'Visor · LOLA' : 'Visor · MOLA';
+  $('bGps').textContent = 'Visor'; if (SEA) $('bWx').textContent = 'Sonar'; document.querySelector('#gps .gTop span').textContent = SEA ? 'Visor · Sonar' : IO ? 'Visor · Galileo' : MOON ? 'Visor · LOLA' : 'Visor · MOLA';
   $('tEyebrow').textContent = WLD.eyebrow; $('tH1').textContent = WLD.h1; $('tLede').textContent = WLD.lede;
   $('tFacts').replaceChildren(...WLD.facts.map(([k, v]) => { const e = document.createElement('span'); e.append(`${k} `); const b = document.createElement('b'); b.textContent = v; e.append(b); return e; }));
-  $('altUnit').textContent = WLD.unit; $('place').textContent = MOON ? 'Hadley Base' : 'Base camp'; $('coords').textContent = '';
+  $('altUnit').textContent = WLD.unit; $('place').textContent = MOON ? 'Hadley Base' : SEA ? 'Lander base' : 'Base camp'; $('coords').textContent = '';
   $('canvasAria')?.setAttribute('aria-label', WLD.title);
 }
 async function boot() {
@@ -3631,10 +3692,11 @@ async function boot() {
     makeTerrainTextures(); makeTerrain(); makeShadow(); makeSky();
     status('Planting larches');
     await new Promise((r) => setTimeout(r, 0));
-    const nTrees = makeTrees(); makeFar(); makeWater(); makeGrass(); makeFlowers(); makeBoulders(); makeSnow(); makeClimber(); makeYeti(); makeFauna(); makeStars(); if (!OFF) makeWanderers(); makeLamp();
+    const nTrees = makeTrees(); makeFar(); makeWater(); makeGrass(); makeFlowers(); makeBoulders(); makeSnow(); makeClimber(); makeYeti(); makeFauna(); makeStars(); if (!OFF) makeWanderers(); makeLamp(); if (SEA) sea = makeSea(THREE, scene, hAt);
     try { post = makePost(renderer); } catch (e) { post = null; }
     loadOrtho();
-    const route = buildRoute(); makeProps(route); ROUTE = route; makeTrack();
+    const route = buildRoute(); makeProps(route); ROUTE = route;
+    if (SEA) { wrecks = makeWrecks(THREE, scene, hAt, route, U); sea.setBait(wrecks.sites.filter((q) => q.bait)); } makeTrack();
     if (!OFF) fetch('./trails.json').then((r) => (r.ok ? r.json() : [])).then((t) => {       // real footpaths, for the GPS map
       for (const w of t) { let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (let i = 0; i < w.p.length; i += 2) { x0 = Math.min(x0, w.p[i]); x1 = Math.max(x1, w.p[i]); z0 = Math.min(z0, w.p[i + 1]); z1 = Math.max(z1, w.p[i + 1]); } w.b = [x0, z0, x1, z1]; }
       TRAILS = t;
@@ -3658,6 +3720,15 @@ async function boot() {
         { name: 'High cache', x: high.x, z: high.z, r: 60, hut: true },
         { name: 'Hadley Delta', x: P.rim[0], z: P.rim[1], r: 60, summit: true, tag: true },
       ];
+    } else if (SEA) {          // landers: a base on the floor of the Deep, two more up the wall; and the crest of the inner wall
+      const near = (h) => route.reduce((b, q) => (Math.abs(q.y - h) < Math.abs(b.y - h) ? q : b), route[0]);
+      const mid = near(-9300), high = near(-7700);
+      POI = [
+        { name: 'Lander base', x: P.base[0], z: P.base[1], r: 160, hut: true },
+        { name: 'Depot lander', x: mid.x, z: mid.z, r: 110, hut: true, tag: true },
+        { name: 'High lander', x: high.x, z: high.z, r: 60, hut: true },
+        { name: 'Inner-wall crest', x: P.rim[0], z: P.rim[1], r: 60, summit: true, tag: true },
+      ];
     } else if (OFF) {          // base camp on the plain, a depot half way up the face, a cache high on it, and the rim
       const near = (h) => route.reduce((b, q) => (Math.abs(q.y - h) < Math.abs(b.y - h) ? q : b), route[0]);
       const mid = near(2600), high = near(5300);
@@ -3675,7 +3746,7 @@ async function boot() {
     ];
     for (const q of POI) {
       q.y = hAt(q.x, q.z);
-      if (q.tag) { const el = document.createElement('div'); el.className = 'tag'; el.innerHTML = `<b></b><span></span>`; el.firstChild.textContent = `${q.name} ${Math.round(q.y)} m`; $('tags').appendChild(el); q.el = el; }
+      if (q.tag) { const el = document.createElement('div'); el.className = 'tag'; el.innerHTML = `<b></b><span></span>`; el.firstChild.textContent = SEA ? `${q.name} · ${Math.round(-q.y)} m deep` : `${q.name} ${Math.round(q.y)} m`; $('tags').appendChild(el); q.el = el; }
     }
     // densest patch of forest, as a teleport target below the treeline
     let fb = { s: -1, x: 0, z: 0 };
@@ -3694,7 +3765,8 @@ async function boot() {
       shore.y = hAt(shore.x, shore.z); POI.push(shore); TP.push(shore);
     }
     if (MOON) POI.push({ name: 'Falcon · Apollo 15', x: P.lm[0], z: P.lm[1], y: hAt(P.lm[0], P.lm[1]), r: 45, tag: true });
-    route.forEach((q) => POI.push({ name: IO ? 'Boösaule route' : MOON ? 'Hadley Delta route' : OFF ? 'Escarpment route' : 'Hörnligrat', x: q.x, z: q.z, y: q.y, r: OFF ? 120 : 90 }));
+    if (wrecks) for (const q of wrecks.sites) POI.push({ name: q.name, x: q.x, z: q.z, y: q.y, r: q.r });
+    route.forEach((q) => POI.push({ name: SEA ? 'Inner-wall route' : IO ? 'Boösaule route' : MOON ? 'Hadley Delta route' : OFF ? 'Escarpment route' : 'Hörnligrat', x: q.x, z: q.z, y: q.y, r: OFF ? 120 : 90 }));
     makeHuts(); if (MOON) makeRoverTracks();
     for (const q of huts) clearRelief(q.x, q.z, Math.max(q.hw, q.hd) + 5, Math.max(q.hw, q.hd) + 13);
     U.uRelief.value.needsUpdate = true;
@@ -3703,7 +3775,7 @@ async function boot() {
     $('status').textContent = OFF ? `${Math.round(SIZE * SIZE / 1e6)} km² of ${WLD.body} · ${WLD.credits} · stars: Yale Bright Star Catalogue` : `${nTrees.toLocaleString('en')} trees · 64 km² of swissALTI3D terrain · aerial photo SWISSIMAGE © swisstopo · stars: Yale Bright Star Catalogue · paths © OpenStreetMap contributors · far relief: Mapzen/AWS terrain tiles`;
     $('start').disabled = false; $('continue').disabled = false; document.body.classList.add('ready');
     if (innerWidth < 900) $('keys').classList.remove('on');
-    window.__game = { terrDebug: () => ({ terrWarm, terrState }), HOLD, updateHolds, PLANETS, planetsAt, planetLine, sats, meteors, spawnSat, spawnMeteor, slabAt, _rel, noiseA, hAt, hBase, hDraw, relAmt, relief, rock, localSlope, fauna, faunaManage, faunaSpot, pad, padStep, parseReport, padStatus, moon, moonName, updateMoon, U, toggleLamp, updateStars, starPts: () => starPts, boulderCell, boulderPush, toggleGait, post: () => post, scene, drone, gfxTier, applyGfx, huts, hutPush, S, U, POI, CFG, hAt, teleport, renderer, camera, startGame, route, keys, anchors, placeAnchor, step: updatePlayer, yeti, stepYeti: updateYeti, yetiPlace, lakes, waterLevelAt, setWeather, TP, tick, toggleTree, nearestTree, setStaminaMode, stMax, saveGame, readSave, restoreGame, setPause, PREF, applyPrefs, forecast, updateHazards, sfx, wind, track, SAVE_KEY, store, refreshTitleSave, newClimb, bivouac2: bivouac, treeGrid, jump, toggleTools, bivouac, toggleHelp, surfaceAt, localSlope, climber, fpRig, snowMat, toggleRappel, gps, track, toggleGPS, toggleTrack, gpsZoom, toggleView, trackRecord, printAt };
+    window.__game = { sea: () => sea, wrecks: () => wrecks, seen, sonarPing, terrDebug: () => ({ terrWarm, terrState }), HOLD, updateHolds, PLANETS, planetsAt, planetLine, sats, meteors, spawnSat, spawnMeteor, slabAt, _rel, noiseA, hAt, hBase, hDraw, relAmt, relief, rock, localSlope, fauna, faunaManage, faunaSpot, pad, padStep, parseReport, padStatus, moon, moonName, updateMoon, U, toggleLamp, updateStars, starPts: () => starPts, boulderCell, boulderPush, toggleGait, post: () => post, scene, drone, gfxTier, applyGfx, huts, hutPush, S, U, POI, CFG, hAt, teleport, renderer, camera, startGame, route, keys, anchors, placeAnchor, step: updatePlayer, yeti, stepYeti: updateYeti, yetiPlace, lakes, waterLevelAt, setWeather, TP, tick, toggleTree, nearestTree, setStaminaMode, stMax, saveGame, readSave, restoreGame, setPause, PREF, applyPrefs, forecast, updateHazards, sfx, wind, track, SAVE_KEY, store, refreshTitleSave, newClimb, bivouac2: bivouac, treeGrid, jump, toggleTools, bivouac, toggleHelp, surfaceAt, localSlope, climber, fpRig, snowMat, toggleRappel, gps, track, toggleGPS, toggleTrack, gpsZoom, toggleView, trackRecord, printAt };
     requestAnimationFrame(frame);
   } catch (err) {
     console.error(err);
