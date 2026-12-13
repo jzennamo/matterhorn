@@ -11,7 +11,11 @@ uniform vec3 uSunCol;   // linear radiance of direct sunlight
 // alone left shade close to black beside sunlit ground. By day only: the night keeps its own darkness.
 // And it is paler than the zenith it is measured from: the horizon is nearly white and the ground's light is the sun's. (Left as the zenith's
 // own blue, snow in shade came out the blue of the sky itself.)
+#ifdef SEA
+vec3 skyFill(vec3 amb) { return amb; }          // no sky down here
+#else
 vec3 skyFill(vec3 amb) { return mix(amb, mix(amb, vec3(dot(amb, vec3(0.2126, 0.7152, 0.0722))), 0.5) * SKY_FILL, smoothstep(-0.05, 0.20, uSun.y)); }
+#endif
 uniform float uTime;
 uniform vec2 uFog;      // x: density at y=0, y: falloff per metre
 uniform float uStorm;   // 0 clear .. 1 whiteout

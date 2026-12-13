@@ -129,7 +129,7 @@ void main() {
   gl_FragColor = vec4(composite(), 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
-  gl_FragColor.rgb += dither();
+  gl_FragColor.rgb += dither() * smoothstep(0.0, 0.008, max(gl_FragColor.r, max(gl_FragColor.g, gl_FragColor.b)));          // (black stays black: a night sky, the deep sea)
 }
 `;
 // To an 8-bit target, for the edge pass after it: three.js only tone-maps what goes to the screen, so the same ACES curve and sRGB
@@ -171,7 +171,7 @@ void main() {
       col = (b.a < lMin || b.a > lMax) ? a.rgb : b.rgb;
     }
   }
-  gl_FragColor = vec4(col + (ign(gl_FragCoord.xy) - 0.5) / 255.0, 1.0);
+  gl_FragColor = vec4(col + (ign(gl_FragCoord.xy) - 0.5) / 255.0 * smoothstep(0.0, 0.008, max(col.r, max(col.g, col.b))), 1.0);          // (black stays black: a night sky, the deep sea)
 }
 `;
 

@@ -133,7 +133,7 @@ function riserAt(x, z) {
   if (a > 0.02) { relief(x, z, hBase(x, z), tanS(x, z), slabAt(x, z)); _ris.h = 1.7 * (a * _rel.s * (1 - 2 * _rel.e) + 2 * _rel.e); _ris.on = Math.abs(_rel.f - 0.5) < _rel.e; }
   return _ris;
 }
-const REACH = 1 / Math.sqrt(GRAV);          // how much higher a step you can take in this gravity
+const REACH = SEA ? 9 : 1 / Math.sqrt(GRAV);          // how much higher a step you can take in this gravity (in the sea the thruster pack lifts you over any of them)
 // the ground as drawn this frame: the relief is built as geometry only round the climber, so far-off animals stand on the smooth survey
 function hDraw(x, z) {
   const hb = hBase(x, z), c = U.uRelC.value; if (!c.z) return hb;
@@ -3729,10 +3729,11 @@ function frame(now) {
 }
 // The eye adapts: exposure follows what the light meter in post.js reads, a third of the way and within a fifth either side (a snowfield still dazzles, a gully is still dim),
 // closing down quicker than it opens up. It does not open up at night: the dark is part of the climb. Nor where there is no air: a black sky fills
-// half the view by day and would be taken for darkness. Without the meter (Low graphics) it stays put.
+// half the view by day and would be taken for darkness. Nor at all in the deep sea, which is lit by your lamp alone and tuned for it.
+// Without the meter (Low graphics) it stays put.
 const EXP_BASE = 0.85, EXP_REF = -1.6;          // the exposure as tuned by hand, and the brightness (log2) of an ordinary sunlit view, where the two agree
 function adaptEye(dt, lum) {
-  const want = lum == null ? 1 : clamp(Math.pow(2, (EXP_REF - lum) * 0.35), 0.85, AIRLESS ? 1 : lerp(1, 1.2, sstep(-0.05, 0.2, U.uSun.value.y)));
+  const want = lum == null || SEA ? 1 : clamp(Math.pow(2, (EXP_REF - lum) * 0.35), 0.85, AIRLESS ? 1 : lerp(1, 1.2, sstep(-0.05, 0.2, U.uSun.value.y)));
   S.expo += (want - S.expo) * Math.min(1, dt * (want < S.expo ? 1.8 : 0.7));
   renderer.toneMappingExposure = EXP_BASE * S.expo;
 }
