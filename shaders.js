@@ -3,6 +3,7 @@
 import { WORLD_GLSL } from './world.js';
 
 export const COMMON = WORLD_GLSL + /* glsl */ `
+const float SNOW_STOP = 0.60;          // how far the eye stops down on snow in daylight (the ground and the snow lying on boulders share it)
 uniform vec3 uSun;      // unit vector towards the sun
 uniform vec3 uSunCol;   // linear radiance of direct sunlight
 uniform float uTime;

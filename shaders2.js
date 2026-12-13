@@ -432,6 +432,8 @@ void main() {
   snowC *= mix(vec3(1.0), vec3(0.74, 0.80, 0.90), sastF * (1.0 - smoothstep(0.28, 0.60, sg.r)));          // the troughs lie in blue shade
   snowC = mix(snowC, vec3(0.66, 0.76, 0.88), (1.0 - smoothstep(0.50, 0.64, snowM)) * 0.5 * (1.0 - smoothstep(80.0, 300.0, dist)));      // thin and wet at the edge of a patch
   snowC = mix(snowC, vec3(0.66, 0.80, 0.92), smoothstep(0.125, 0.16, slope) * 0.42);       // steep snow is hard and blue: crampon ground
+  snowC *= 1.0 - 0.07 * smoothstep(0.35, 0.75, n1.r) - 0.05 * (s3.r - 0.5);                // old, wind-packed snow is a shade greyer than fresh drift: in fields some hundreds of metres across, and from drift to drift
+  snowC *= mix(vec3(0.84, 0.91, 1.0), vec3(1.0), smoothstep(0.25, 0.85, ao));              // a hollow sees more sky than sun: bluer
   alb = mix(alb, snowC, max(snow, dustG * (0.22 + 0.5 * smoothstep(0.3, 0.7, vn(p.xz * 2.7 + 51.0)) * (1.0 - 0.6 * grass))));
   // ---- footprints: the climber's last steps pressed into the snow (boot soles, left and right), and the yeti's
   vec3 dgFp = vec3(0.0);
@@ -474,19 +476,25 @@ void main() {
   vec3 dgS = vec3(s3.g - 0.5, 0.0, s3.b - 0.5) * 0.9 + vec3(s4.g - 0.5, 0.0, s4.b - 0.5) * 0.7 * nearF;
   float rb = rock * (1.0 - snow);
   vec3 Ns = normalize(mix(N, N0, snow * 0.85));
-  vec3 dgDr = vec3(s3.g - 0.5, 0.0, s3.b - 0.5) * 0.55 * snow * (1.0 - smoothstep(120.0, 500.0, dist));          // drifts and hollows a few metres across          // snow drapes the steps it covers
+  vec4 sd = texture2D(uNoise, p.xz / 73.0 + 0.19);
+  vec3 dgDr = (vec3(s3.g - 0.5, 0.0, s3.b - 0.5) * 0.85 * (1.0 - smoothstep(120.0, 500.0, dist)) + vec3(sd.g - 0.5, 0.0, sd.b - 0.5) * 1.1 * (1.0 - smoothstep(600.0, 1800.0, dist))) * snow;          // drifts and hollows a few metres across, and wind-laid waves some tens of metres long: what gives a snowfield its shape          // snow drapes the steps it covers
   vec3 Nd = normalize(Ns + mix(dgS * mix(0.9, 0.55, grass) * (1.0 - 0.75 * snow), (dgR + dgM) * 1.7 * (1.0 - 0.62 * slabV), rb) + dgM * 0.6 * (1.0 - rb) * (1.0 - grass) * (1.0 - snow) + vec3(0.0, (ledge * 0.9 - under * 0.6) * steep * rock * (1.0 - snow), 0.0) + dgSn * snow * 1.5 + dgDr + dgFp);
   float cav = mix(1.0, 0.70 + 0.30 * (1.0 - crack), rock * (1.0 - snow)) * (1.0 - 0.5 * relOcc * (1.0 - 0.8 * snow)) * (1.0 - 0.45 * jointV) * (1.0 - 0.30 * fpOcc);       // crevices and the corners under steps hold less light
 
   // ---- lighting
-  float wrap = 0.22 * snow;
+  float wrap = 0.12 * snow;
   float dif = clamp((dot(Nd, uSun) + wrap) / (1.0 + wrap), 0.0, 1.0);
+  dif = mix(dif, pow(dif, 1.6), snow);          // snow sits high on the tone curve, where half the light is barely a shade darker: its shading is pressed harder, as a relief map's is, or every snowfield is one flat sheet
   vec3 zen = skyBase(vec3(0.0, 1.0, 0.0));
   vec3 side = skyBase(normalize(vec3(Nd.x, 0.12, Nd.z)));
   float aoc = mix(0.30, 1.0, ao * ao) * cav;
   vec3 amb = (zen * (0.55 + 0.45 * Nd.y) + side * 0.38) * aoc;
   vec3 bounce = uSunCol * 0.045 * ao * smoothstep(-0.02, 0.2, uSun.y) * (1.0 - 0.5 * Nd.y);
-  vec3 col = alb * (uSunCol * dif * shd * mix(1.0, 0.70, snow) + amb + bounce + nightLight(p, Nd, shd));          // the eye stops down on snow: without that it is one white sheet
+  // The eye stops down on snow in daylight: without that it is one white sheet. All of the daylight on it is stopped down, the sky's as well
+  // as the sun's: taken off the sun alone, a slope facing the sun and one turned from it came out nearly the same white, and shade on snow
+  // stayed pale. At night the eye opens again, so the moon and the lamp are left as they are.
+  float stop = mix(1.0, SNOW_STOP, snow * smoothstep(-0.05, 0.22, uSun.y));
+  vec3 col = alb * ((uSunCol * dif * shd + amb + bounce) * stop + nightLight(p, Nd, shd));
   vec3 Hh = normalize(uSun - V);
   float sp = pow(max(dot(Nd, Hh), 0.0), mix(22.0, 70.0, ice));
   col += uSunCol * sp * shd * snow * (0.10 + 0.25 * ice);
@@ -928,7 +936,7 @@ void main() {
   float shd = texture2D(uShadow, vUv).r * cloudShadow(vW);
   float foot = mix(mix(0.50, 1.0, smoothstep(-0.02, 0.24, up)), 1.0, bank);
   vec3 amb = (skyBase(vec3(0.0, 1.0, 0.0)) * (0.55 + 0.45 * N.y) + skyBase(normalize(vec3(N.x, 0.12, N.z))) * 0.35) * foot;
-  vec3 col = alb * (uSunCol * max(dot(N, uSun), 0.0) * shd * mix(1.0, 0.70, sn) + amb + nightLight(vW, N, shd));
+  vec3 col = alb * ((uSunCol * max(dot(N, uSun), 0.0) * shd + amb) * mix(1.0, SNOW_STOP, sn * smoothstep(-0.05, 0.22, uSun.y)) + nightLight(vW, N, shd));
   col = applyFog(col, cameraPosition, V, dist);
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
