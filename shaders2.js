@@ -226,9 +226,10 @@ void main() {
   float relN = relF * (1.0 - smoothstep(22.0, 130.0, dist));          // step by step cover only close by: from across the valley a face is one colour, not a barcode
   float ledgeS = relN * 0.34 * smoothstep(60.0, 420.0, h + (n1.r - 0.5) * 240.0 - snowLine);          // well above the snow line the ledges hold snow too
   float slopeS = mix(mix(slope, 1.0 - Nr.y, 0.6 * steep), slopeR, ledgeS) + (n3.r - 0.5) * 0.14 * relN;     // snow settles on ledges, slides off steps
-  float sSl = 1.0 - smoothstep(sMax - 0.02, sMax + 0.10, slopeS + (n2.r - 0.5) * 0.20);
+  float sSl = 1.0 - smoothstep(sMax - 0.02, sMax + 0.10, slopeS + (n2.r - 0.5) * 0.20 + (s3.a - 0.5) * 0.07);      // (the last term frays the line where a slope gets too steep to hold snow)
   // snow lies in patches with a clean edge, in the same places the grass shader buries its blades; from far off the edge softens to a haze of patches
-  float snowM = snowField(sAlt, p.xz), snowE = clamp(0.03 + dist * 0.0011, 0.03, 0.5);
+  // a patch's edge is frayed, not drawn with a compass: tongues and outliers a pace or two across, and smaller
+  float snowM = snowField(sAlt, p.xz) + ((s3.r - 0.5) * 0.07 + (s4.a - 0.5) * 0.05) * (1.0 - smoothstep(60.0, 260.0, dist)), snowE = clamp(0.045 + dist * 0.0011, 0.045, 0.5);
   float snowP = smoothstep(0.5 - snowE, 0.5 + snowE, snowM);
   float snow = snowP * sSl * (1.0 - water);
   float dustG = smoothstep(-600.0, -100.0, h + (n1.r - 0.5) * 240.0 - snowLine) * smoothstep(0.02, 0.25, uSnowAdd) * (1.0 - snowP) * sSl * (1.0 - water);      // new snow dusts the ground before it lies
@@ -436,7 +437,8 @@ void main() {
   snowC = mix(snowC, vec3(0.66, 0.80, 0.92), smoothstep(0.125, 0.16, slope) * 0.42);       // steep snow is hard and blue: crampon ground
   snowC *= 1.0 - 0.07 * smoothstep(0.35, 0.75, n1.r) - 0.05 * (s3.r - 0.5);                // old, wind-packed snow is a shade greyer than fresh drift: in fields some hundreds of metres across, and from drift to drift
   snowC *= mix(vec3(0.84, 0.91, 1.0), vec3(1.0), smoothstep(0.25, 0.85, ao));              // a hollow sees more sky than sun: bluer
-  alb = mix(alb, snowC, max(snow, dustG * (0.22 + 0.5 * smoothstep(0.3, 0.7, vn(p.xz * 2.7 + 51.0)) * (1.0 - 0.6 * grass))));
+  float snowA = snow * mix(1.0, 0.66 + 0.34 * smoothstep(0.50, 0.68, snowM), 1.0 - smoothstep(60.0, 260.0, dist));          // thin at its edge: the ground shows through
+  alb = mix(alb, snowC, max(snowA, dustG * (0.22 + 0.5 * smoothstep(0.3, 0.7, vn(p.xz * 2.7 + 51.0)) * (1.0 - 0.6 * grass))));
   // ---- footprints: the climber's last steps pressed into the snow (boot soles, left and right), and the yeti's
   vec3 dgFp = vec3(0.0);
   float fpOcc = 0.0, fpShade = 0.0;

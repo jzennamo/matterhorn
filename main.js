@@ -239,8 +239,8 @@ let normBitmap = null;
 async function loadData(progress) {
   progress('Loading terrain');
   // 2 m normals are a large texture: desktop only, and optional if it fails to load
-  const hiNormals = isTouch ? null : fetch(WLD.dir + 'normal2m.jpg').then((r) => (r.ok ? r.blob() : null)).then((b) => b && createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })).catch(() => null);
-  const detP = isTouch ? null : decodePNG(WLD.dir + 'detail8.png').catch(() => null);     // optional: 2 m height detail
+  const hiNormals = LITE ? null : fetch(WLD.dir + 'normal2m.jpg').then((r) => (r.ok ? r.blob() : null)).then((b) => b && createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })).catch(() => null);
+  const detP = LITE ? null : decodePNG(WLD.dir + 'detail8.png').catch(() => null);     // optional: 2 m height detail
   const farP = Promise.all([fetch(WLD.dir + 'far.json').then((r) => r.json()), decodePNG(WLD.dir + 'far16.png'), OFF ? fetchBitmap(WLD.dir + 'farcol.jpg').catch(() => null) : null, IO ? fetchBitmap(WLD.dir + 'lava.png').catch(() => null) : null]).then(([m, hp, col, lava]) => ({ m, hp, col, lava })).catch(() => null);   // optional: the mountains beyond the square
   const [m, hp, mp] = await Promise.all([fetch(WLD.dir + 'meta.json').then((r) => r.json()), decodePNG(WLD.dir + 'height16.png'), decodePNG(WLD.dir + 'maps.png')]);
   normBitmap = await hiNormals;
@@ -505,7 +505,7 @@ function makeFar() {
     nd[k] = (-sx * il * 0.5 + 0.5) * 255; nd[k + 1] = (-sz * il * 0.5 + 0.5) * 255; nd[k + 2] = clamp(0.86 - (around - h) / 420, 0.3, 1) * 255; nd[k + 3] = 255;
   }
   const nT = new THREE.DataTexture(nd, n, n, THREE.RGBAFormat); nT.minFilter = THREE.LinearMipmapLinearFilter; nT.magFilter = THREE.LinearFilter; nT.generateMipmaps = true; nT.needsUpdate = true;
-  const step = isTouch ? 4 : 2, c = (n - 1) / step + 1, pos = new Float32Array(c * c * 3), idx = new Uint32Array((c - 1) * (c - 1) * 6);
+  const step = LITE ? 4 : 2, c = (n - 1) / step + 1, pos = new Float32Array(c * c * 3), idx = new Uint32Array((c - 1) * (c - 1) * 6);
   for (let j = 0; j < c; j++) for (let i = 0; i < c; i++) { const k = (j * c + i) * 3; pos[k] = i * step; pos[k + 2] = j * step; }
   let q = 0;
   for (let j = 0; j < c - 1; j++) for (let i = 0; i < c - 1; i++) { const a = j * c + i, b = a + 1, e = a + c, f = e + 1; idx[q++] = a; idx[q++] = e; idx[q++] = b; idx[q++] = b; idx[q++] = e; idx[q++] = f; }
@@ -533,7 +533,7 @@ const TERRAIN_U = ['uSun', 'uSunCol', 'uTime', 'uFog', 'uStorm', 'uNoise', 'uHei
 // The chunked terrain leaves a hole exactly where it lies.
 const rock = { mesh: null, half: 0, hole: { value: new THREE.Vector3() }, snap: 0.48 };
 function makeRock() {
-  const step = isTouch ? 0.24 : 0.16, n = isTouch ? 120 : 300, half = (n * step) / 2, m = n + 3;
+  const step = LITE ? 0.24 : 0.16, n = LITE ? 120 : 300, half = (n * step) / 2, m = n + 3;
   const pos = new Float32Array(m * m * 3), idx = new Uint32Array((m - 1) * (m - 1) * 6);
   for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
     const k = (j * m + i) * 3, skirt = i === 0 || j === 0 || i === m - 1 || j === m - 1;
@@ -658,7 +658,7 @@ function updateTerrainLOD() {
 let shadowRT, shadowScene, shadowCam;
 const lastShadowSun = new THREE.Vector3();
 function makeShadow() {
-  const size = renderer.capabilities.maxTextureSize >= 4096 && !isTouch ? 2048 : 1024;
+  const size = renderer.capabilities.maxTextureSize >= 4096 && !LITE ? 2048 : 1024;
   shadowRT = new THREE.WebGLRenderTarget(size, size, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false });
   U.uShadow.value = shadowRT.texture;
   shadowScene = new THREE.Scene(); shadowCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -750,7 +750,7 @@ function nearestTree(x, z, maxD) {
 }
 let treeShadowScene = null;
 function updateTreeLOD() {
-  const c = camera.position, far = isTouch ? 350 : 700;
+  const c = camera.position, far = LITE ? 350 : 700;
   for (const t of treeLOD) { const near = Math.hypot(t.x - c.x, t.z - c.z) - t.r < far; t.hi.visible = near; t.lo.visible = !near; }
 }
 function makeTrees() {
@@ -825,7 +825,7 @@ function updateMeadow() {
   for (const m of meadowMeshes) m.visible = !OFF && lo < 3260;
 }
 function makeGrass() {
-  const n = isTouch ? 60000 : 170000, seed = new Float32Array(n * 3), rnd = mulberry(21);
+  const n = LITE ? 60000 : 170000, seed = new Float32Array(n * 3), rnd = mulberry(21);
   for (let i = 0; i < n * 3; i++) seed[i] = rnd();
   const rnd4 = new Float32Array(n * 4), rndB = mulberry(4021);          // its own dice for everything that is not where the blade stands
   for (let i = 0; i < n * 4; i++) rnd4[i] = rndB();
@@ -842,7 +842,7 @@ function makeGrass() {
 
 // Wildflowers: one small plant (stem, two leaves, six petals, an eye), instanced around the walker.
 function makeFlowers() {
-  const n = isTouch ? 6000 : 22000, seed = new Float32Array(n * 3), rnd = mulberry(77);
+  const n = LITE ? 6000 : 22000, seed = new Float32Array(n * 3), rnd = mulberry(77);
   for (let i = 0; i < n * 3; i++) seed[i] = rnd();
   const pos = [], part = [], idx = [];
   const v = (x, y, z, p) => { pos.push(x, y, z); part.push(p); return part.length - 1; };
@@ -871,7 +871,7 @@ function makeFlowers() {
 let snowMat;
 function makeSnow() {
   // every flake is a quad drawn as a streak along its own motion; see SNOW_VS
-  const n = isTouch ? 9000 : 28000, seed = new Float32Array(n * 4), rnd = mulberry(5);
+  const n = LITE ? 9000 : 28000, seed = new Float32Array(n * 4), rnd = mulberry(5);
   for (let i = 0; i < n * 4; i++) seed[i] = rnd();
   const geo = new THREE.InstancedBufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, -1, 1, 0, 1, 1, 0], 3));
@@ -886,11 +886,11 @@ function makeSnow() {
 
 // ───────────────────────── graphics tiers, aerial photo ─────────────────────────
 let post = null, autoTier = null, orthoWant = 0;
-const gfxTier = () => (PREF.quality !== 'auto' ? PREF.quality : autoTier || (isTouch ? 'low' : 'high'));
+const gfxTier = () => (PREF.quality !== 'auto' ? PREF.quality : autoTier || (LITE ? 'low' : isTouch ? 'medium' : 'high'));
 function applyGfx() {
   const t = gfxTier();
   U.uCloudQ.value = t === 'high' ? 1 : 0;
-  if (post) post.shafts = t === 'high';
+  if (post) { post.shafts = t === 'high'; post.fxaa = t === 'high'; }
   if (t === 'high' && orthoWant === 4) loadOrtho8();
   if (starPts) starPts.geometry.setDrawRange(0, t === 'low' ? 3200 : Infinity);        // Low keeps the stars to about magnitude 5.5
 }
@@ -906,7 +906,7 @@ const fetchBitmap = (url, size) => fetch(url).then((r) => { if (!r.ok) throw new
 // SWISSIMAGE aerial photo, 2 m per pixel (1.3 m on High). Arrives after the game is up and fades in.
 function loadOrtho() {
   const max = renderer.capabilities.maxTextureSize;
-  fetchBitmap(WLD.dir + 'ortho4k.jpg', isTouch || max < 4096 ? 2048 : 0).then((bm) => { setOrtho(bm, 4); applyGfx(); }).catch(() => {});
+  fetchBitmap(WLD.dir + 'ortho4k.jpg', LITE || max < 4096 ? 2048 : 0).then((bm) => { setOrtho(bm, 4); applyGfx(); }).catch(() => {});
 }
 let ortho8Asked = false;
 function loadOrtho8() {
@@ -1683,6 +1683,9 @@ function buildRoute() {
 
 // ───────────────────────── game state ─────────────────────────
 const isTouch = matchMedia('(pointer: coarse)').matches;
+// A phone, or a tablet that does not say it has the memory: the light build (coarser ground, fewer blades, no 2 m normals, Low graphics).
+// A touch device that reports 8 GB and a tablet's screen gets the full one, at Medium. (iPads do not report memory, so they stay light.)
+const LITE = isTouch && !((navigator.deviceMemory || 0) >= 8 && Math.min(screen.width, screen.height) >= 600);
 const S = {
   mode: 'title',            // title | play | fly
   pos: new THREE.Vector3(), heading: 0, moveKind: 'walk', slopeDeg: 0, moving: false,
