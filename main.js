@@ -13,6 +13,7 @@ const MARS = !!WLD.mars, MOON = !!WLD.moon, IO = !!WLD.io, SEA = !!WLD.sea, AIRL
 const CFG = {
   walk: 6.0, sprint: 10.5, scramble: 3.6, climb: 2.3,         // m/s along the surface
   scrambleDeg: 33, climbDeg: 48,
+  highStep: 1.2, jumpStep: 1.6,                                  // metres a rock step rises: above the first it takes a high step (a little strength), above the second a jump for the lip. Both grow in low gravity
   staminaMax: 100, healthMax: 100, anchors: 20,
   ropeLen: 50, timeRate: 1 / 120,                               // game hours per real second
   lod: [240, 750, 1900, 4400],                                   // metres: step ½ (2 m detail) / 1 / 2 / 4 / 8
@@ -124,6 +125,14 @@ function relAmt(x, z) {
 // the ground itself: survey plus relief. Everything stands on this.
 const tanS = (x, z) => Math.hypot(hBase(x + 1, z) - hBase(x - 1, z), hBase(x, z + 1) - hBase(x, z - 1)) * 0.5;
 function hAt(x, z) { const hb = hBase(x, z), a = relAmt(x, z); return a > 0 ? hb + a * relief(x, z, hb, tanS(x, z), slabAt(x, z)) : hb; }
+// The bed step at a spot: how far its riser rises from the ledge below to the ledge above (metres), and whether the spot is on the riser itself.
+const _ris = { h: 0, on: false };
+function riserAt(x, z) {
+  const a = relAmt(x, z); _ris.h = 0; _ris.on = false;
+  if (a > 0.02) { relief(x, z, hBase(x, z), tanS(x, z), slabAt(x, z)); _ris.h = 1.7 * (a * _rel.s * (1 - 2 * _rel.e) + 2 * _rel.e); _ris.on = Math.abs(_rel.f - 0.5) < _rel.e; }
+  return _ris;
+}
+const REACH = 1 / Math.sqrt(GRAV);          // how much higher a step you can take in this gravity
 // the ground as drawn this frame: the relief is built as geometry only round the climber, so far-off animals stand on the smooth survey
 function hDraw(x, z) {
   const hb = hBase(x, z), c = U.uRelC.value; if (!c.z) return hb;
@@ -974,7 +983,7 @@ function updateStars() {
 // pad.js reads the hardware; this maps it onto the game. Buttons are numbered as on a standard gamepad (0 bottom, 1 right, 2 left, 3 top...).
 let padRunLock = false, padRep = 0, padDir = null, padFocus = null;
 const padRun = () => pad.btn[7] || padRunLock;
-const padHints = [[/Press X for/, () => `Press ${padName(3)} for`], [/press X\b/, () => `press ${padName(3)}`], [/\(X\)/, () => `(${padName(3)})`], [/\(E\)/, () => `(${padName(1)})`],
+const padHints = [[/Press X for/, () => `Press ${padName(3)} for`], [/press X\b/, () => `press ${padName(3)}`], [/\(X\)/, () => `(${padName(3)})`], [/\(E\)/, () => `(${padName(1)})`], [/\(Space\)/, () => `(${padName(0)})`],
   [/Abseil with R\./, () => `Abseil with ${padName(2)}.`], [/J switches/, () => `${padName(5)} switches`], [/Press C to/, () => `Press ${padName(6)} to`], [/bivouac \(B\)/, () => `bivouac (${padName(6)})`]];
 // The key plate bottom right and the Controls buttons name the controller's buttons while it is the thing being used.
 let keysFor = '';
@@ -1678,6 +1687,7 @@ const S = {
   wxQ: [], gust: 0, gustT: 4, gustLeft: 0, gustDur: 1, gustAmp: 0, gustDir: 0, verglas: 0, verg: false, iceT: 0, buzz: 0, boltT: 12, warnGust: -99, warnVerg: -99, warnPick: -99,
   breath: 0, breathPh: 0, stride: 0, wasAir: false,
   fall: null, respawn: new THREE.Vector3(), summited: false, startClock: 0,
+  lunge: null, lipT: -99, lipDx: 0, lipDz: 1, warnLip: -99, stepX: 1e9, stepZ: 1e9, toldStep: false,          // high steps: the jump for a lip in flight; when a step last stopped you; where the last high step was paid for
   air: false, vy: 0, fp: true, bob: 0, sprinting: false,
   yaw: 0, pitch: -0.18, dist: 9, camPos: new THREE.Vector3(), flyPos: new THREE.Vector3(),
   hour: 7.1, hud: true, t: 0, orbit: 0,
@@ -1714,7 +1724,7 @@ let POI = [], TP = [];
 function teleport(p, face) {
   S.pos.set(p[0], hAt(p[0], p[1]), p[1]); S.respawn.copy(S.pos); S.safe.copy(S.pos); S.dayPrev.copy(S.pos); S.fall = null; S.tumble = null; S.stamina = stMax(); S.health = CFG.healthMax;
   if (face) S.yaw = Math.atan2(face[0] - p[0], face[1] - p[1]);
-  S.heading = S.yaw; S.camPos.set(0, 0, 0); S.rap = null; S.tree = null;
+  S.heading = S.yaw; S.camPos.set(0, 0, 0); S.rap = null; S.tree = null; S.lunge = null;
 }
 function toast(msg, ms = 2600) { const el = $('toast'); if (pad.last) msg = padHint(msg); el.textContent = msg; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), ms); }
 
@@ -1786,6 +1796,24 @@ function treeShake(t) {                 // how hard, and which way, this tree is
   const u = U.uShake.value, on = Math.hypot(u.x - t.x, u.y - t.z) < 0.6;
   _sk.x = on ? u.z : 0; _sk.z = on ? u.w : 0; return _sk;
 }
+// A jump on rock with a high step above you goes for its lip: strength spent at once, and tired arms can miss. Lands you on the ledge above.
+function lungeForLip() {
+  const kind = S.moveKind; if (S.lunge || (kind !== 'climb' && kind !== 'scramble' && kind !== 'steep')) return false;
+  const p = S.pos, gx = (hBase(p.x + 0.6, p.z) - hBase(p.x - 0.6, p.z)) / 1.2, gz = (hBase(p.x, p.z + 0.6) - hBase(p.x, p.z - 0.6)) / 1.2, gl = Math.hypot(gx, gz);
+  if (gl < 0.3 || riserAt(p.x, p.z).on) return false;
+  const held = S.t - S.lipT < 1.5, ux = held ? S.lipDx : gx / gl, uz = held ? S.lipDz : gz / gl; let d0 = -1, H = 0;
+  for (let d = 0.08; d <= 1.0; d += 0.08) { const r = riserAt(p.x + ux * d, p.z + uz * d); if (r.on) { d0 = d; H = r.h; break; } }          // the riser straight above, within arm's reach
+  if (d0 < 0 || H < CFG.highStep * REACH) return held;          // nothing to go for (stopped at a step a moment ago: no letting go by mistake)
+  let d1 = d0; while (d1 < d0 + 1.4 && riserAt(p.x + ux * d1, p.z + uz * d1).on) d1 += 0.06;
+  d1 += 0.16;
+  const cost = 6 + 6 * clamp((H / REACH - CFG.highStep) / (2.0 - CFG.highStep), 0, 1);
+  if (S.stamina < cost) { toast('Too tired for that move. Rest on the ledge first.', 2600); return true; }
+  S.stamina -= cost;
+  if (Math.random() < clamp((22 - S.stamina) / 55, 0, 0.4)) { startFall(roped() ? 'You missed the lip!' : 'You missed the lip, and there is no rope!'); return true; }
+  const x1 = p.x + ux * d1, z1 = p.z + uz * d1;
+  S.lunge = { x0: p.x, y0: p.y, z0: p.z, x1, y1: hAt(x1, z1), z1, t: 0, T: 0.42 }; S.lipT = -99; sfx.step('rock', 1.4);
+  return true;
+}
 function jump() {
   if (SEA) {          // the thruster pack: a kick up off the bottom, and holding Space keeps it firing (it runs on your suit power)
     if (S.mode !== 'play' || S.fall || S.rap || S.deep || S.stamina < 3) return;
@@ -1793,11 +1821,12 @@ function jump() {
   }
   if (S.mode !== 'play' || S.fall || S.air || S.deep || S.rap) return;
   if (S.tree) { const t = S.tree; S.tree = null; S.air = true; S.vy = 4.5; S.pos.x += Math.sin(t.ang) * 0.6; S.pos.z += Math.cos(t.ang) * 0.6; return; }
+  if (lungeForLip()) return;
   if (S.moveKind === 'climb' || (S.moveKind === 'ice' && S.slopeDeg >= 40)) return startFall(roped() ? 'You jumped off the wall!' : 'You jumped off the wall, and there is no rope!');
   if (S.stamina < 5) return;
   S.air = true; S.vy = 6.8; S.stamina -= 5;
 }
-function die(msg) { toast(msg, 4200); S.sunk = false; S.rap = null; S.tree = null; S.tumble = null; S.pos.copy(S.respawn); S.health = CFG.healthMax; S.stamina = stMax(); S.air = false; S.vy = 0; S.camPos.set(0, 0, 0); flash(1); }
+function die(msg) { toast(msg, 4200); S.lunge = null; S.sunk = false; S.rap = null; S.tree = null; S.tumble = null; S.pos.copy(S.respawn); S.health = CFG.healthMax; S.stamina = stMax(); S.air = false; S.vy = 0; S.camPos.set(0, 0, 0); flash(1); }
 function toggleView() { if (S.mode !== 'play') return; S.fp = !S.fp; PREF.third = !S.fp; applyPrefs(); S.camPos.set(0, 0, 0); toast(S.fp ? (isTouch ? 'First person · GPS button shows where you are' : 'First person · Q takes out the GPS') : 'Third person', S.fp ? 3200 : 1400); }
 function toggleFly() { if (S.mode === 'play') { S.mode = 'fly'; S.flyPos.copy(camera.position); } else if (S.mode === 'fly') { S.mode = 'play'; S.camPos.set(0, 0, 0); } }
 const lastAnchor = () => anchors[anchors.length - 1];
@@ -1823,7 +1852,7 @@ function surfaceAt(x, z, g, slopeDeg) {
 }
 function localSlope(x, z) { const e = 0.9, dx = (hAt(x + e, z) - hAt(x - e, z)) / (2 * e), dz = (hAt(x, z + e) - hAt(x, z - e)) / (2 * e); return Math.atan(Math.hypot(dx, dz)) / DEG; }
 // slide: lost footing on ground you can still stop on. Friction and your own scrabbling can end it; a wall below turns it into a fall.
-function startFall(msg, slide = false) { const a = roped(), p = S.pos; S.fall = { v: slide ? 3 : 2, drop: 0, path: 0, rope: !!a, limit: a ? clamp(2 * a.distanceTo(p) + 4, 6, 60) : 0, slide, snowy: S.surf === 'snow' || S.surf === 'ice' }; S.falls++; S.slipT = 0; S.tumble = null; toast(msg, 3000); }
+function startFall(msg, slide = false) { const a = roped(), p = S.pos; S.lunge = null; S.fall = { v: slide ? 3 : 2, drop: 0, path: 0, rope: !!a, limit: a ? clamp(2 * a.distanceTo(p) + 4, 6, 60) : 0, slide, snowy: S.surf === 'snow' || S.surf === 'ice' }; S.falls++; S.slipT = 0; S.tumble = null; toast(msg, 3000); }
 // Steep ground can be taken on foot or with hands on the rock.
 function toggleGait() {
   if (S.mode !== 'play') return;
@@ -1933,6 +1962,13 @@ function updatePlayer(dt) {
     return;
   }
 
+  if (S.lunge) {                   // going for a lip: up and over in a moment
+    const L = S.lunge; L.t += dt; const k = Math.min(1, L.t / L.T), e = k * k * (3 - 2 * k);
+    p.x = lerp(L.x0, L.x1, e); p.z = lerp(L.z0, L.z1, e); p.y = lerp(L.y0, L.y1, Math.min(1, e * 1.25)) + 0.12 * Math.sin(Math.PI * k);
+    S.moveKind = 'climb'; S.moving = true; S.sprinting = false; S.stance = false; climber.phase += dt * 7;
+    if (k >= 1) { S.lunge = null; p.y = hAt(p.x, p.z); }
+    return;
+  }
   if (S.tree) {                    // on a trunk: up, down and round it; branches make it a ladder, so it is easy but not free
     const t = S.tree, base = hAt(t.x, t.z), maxUp = t.h * 0.8;
     const fz = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) + touch.mz + pad.mz;
@@ -2077,6 +2113,18 @@ function updatePlayer(dt) {
     v *= 1 - 0.3 * storm;
     let gm = grade, step = 1;
     if (!deep && !S.air && relAmt(p.x, p.z) > 0.02) step = 0, gm = clamp((hAt(p.x + dx * 0.22, p.z + dz * 0.22) - hAt(p.x - dx * 0.06, p.z - dz * 0.06)) / 0.28, -5, 5);      // real steps: quick across the ledge, slow up the riser
+    // A step you cannot simply walk up: from the ledge below, a high one takes a heave (strength, once); a very high one stops you
+    // until you jump for its lip, or follow the ledge along to where the step runs out.
+    if (!step && grade > 0.15 && v > 0 && (kind === 'climb' || kind === 'scramble' || kind === 'steep') && !riserAt(p.x, p.z).on) {
+      const r = riserAt(p.x + dx * 0.25, p.z + dz * 0.25), H = r.on ? r.h / REACH : 0;
+      if (H >= CFG.jumpStep) {
+        v = 0; S.lipT = S.t; S.lipDx = dx; S.lipDz = dz;
+        if (S.t - S.warnLip > 7) { S.warnLip = S.t; toast(isTouch ? 'Too high to step up. Tap Jump to go for the lip, or follow the ledge to where the step runs out.' : 'Too high to step up. Jump for the lip (Space), or follow the ledge to where the step runs out.', 4200); }
+      } else if (H >= CFG.highStep && Math.hypot(p.x - S.stepX, p.z - S.stepZ) > 0.6) {
+        S.stepX = p.x; S.stepZ = p.z; S.stamina = Math.max(0, S.stamina - (1.5 + 3 * (H - CFG.highStep) / (CFG.jumpStep - CFG.highStep)));
+        if (!S.toldStep) { S.toldStep = true; toast('A high step: each one takes a little strength. Lower steps are free.', 3400); }
+      }
+    }
     const hs = (v * s) / Math.sqrt(1 + gm * gm);
     p.x = clamp(p.x + dx * hs * dt, 30, SIZE - 30); p.z = clamp(p.z + dz * hs * dt, 30, SIZE - 30);
     climber.phase += v * s * dt * (kind === 'climb' ? 2.6 : 1.9);
@@ -3777,7 +3825,7 @@ async function boot() {
     $('status').textContent = OFF ? `${Math.round(SIZE * SIZE / 1e6)} km² of ${WLD.body} · ${WLD.credits} · stars: Yale Bright Star Catalogue` : `${nTrees.toLocaleString('en')} trees · 64 km² of swissALTI3D terrain · aerial photo SWISSIMAGE © swisstopo · stars: Yale Bright Star Catalogue · paths © OpenStreetMap contributors · far relief: Mapzen/AWS terrain tiles`;
     $('start').disabled = false; $('continue').disabled = false; document.body.classList.add('ready');
     if (innerWidth < 900) $('keys').classList.remove('on');
-    window.__game = { sea: () => sea, wrecks: () => wrecks, seen, sonarPing, terrDebug: () => ({ terrWarm, terrState }), HOLD, updateHolds, PLANETS, planetsAt, planetLine, sats, meteors, spawnSat, spawnMeteor, slabAt, _rel, noiseA, hAt, hBase, hDraw, relAmt, relief, rock, localSlope, fauna, faunaManage, faunaSpot, pad, padStep, parseReport, padStatus, moon, moonName, updateMoon, U, toggleLamp, updateStars, starPts: () => starPts, boulderCell, boulderPush, toggleGait, post: () => post, scene, drone, gfxTier, applyGfx, huts, hutPush, S, U, POI, CFG, hAt, teleport, renderer, camera, startGame, route, keys, anchors, placeAnchor, step: updatePlayer, yeti, stepYeti: updateYeti, yetiPlace, lakes, waterLevelAt, setWeather, TP, tick, toggleTree, nearestTree, setStaminaMode, stMax, saveGame, readSave, restoreGame, setPause, PREF, applyPrefs, forecast, updateHazards, sfx, wind, track, SAVE_KEY, store, refreshTitleSave, newClimb, bivouac2: bivouac, treeGrid, jump, toggleTools, bivouac, toggleHelp, surfaceAt, localSlope, climber, fpRig, snowMat, toggleRappel, gps, track, toggleGPS, toggleTrack, gpsZoom, toggleView, trackRecord, printAt };
+    window.__game = { riserAt, sea: () => sea, wrecks: () => wrecks, seen, sonarPing, terrDebug: () => ({ terrWarm, terrState }), HOLD, updateHolds, PLANETS, planetsAt, planetLine, sats, meteors, spawnSat, spawnMeteor, slabAt, _rel, noiseA, hAt, hBase, hDraw, relAmt, relief, rock, localSlope, fauna, faunaManage, faunaSpot, pad, padStep, parseReport, padStatus, moon, moonName, updateMoon, U, toggleLamp, updateStars, starPts: () => starPts, boulderCell, boulderPush, toggleGait, post: () => post, scene, drone, gfxTier, applyGfx, huts, hutPush, S, U, POI, CFG, hAt, teleport, renderer, camera, startGame, route, keys, anchors, placeAnchor, step: updatePlayer, yeti, stepYeti: updateYeti, yetiPlace, lakes, waterLevelAt, setWeather, TP, tick, toggleTree, nearestTree, setStaminaMode, stMax, saveGame, readSave, restoreGame, setPause, PREF, applyPrefs, forecast, updateHazards, sfx, wind, track, SAVE_KEY, store, refreshTitleSave, newClimb, bivouac2: bivouac, treeGrid, jump, toggleTools, bivouac, toggleHelp, surfaceAt, localSlope, climber, fpRig, snowMat, toggleRappel, gps, track, toggleGPS, toggleTrack, gpsZoom, toggleView, trackRecord, printAt };
     requestAnimationFrame(frame);
   } catch (err) {
     console.error(err);
