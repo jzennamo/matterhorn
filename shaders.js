@@ -202,7 +202,7 @@ float rpl(vec2 p, float w) {
   vec2 i = floor(p), f = smoothstep(0.5 - w, 0.5 + w, fract(p));
   return mix(mix(rh21(i), rh21(i + vec2(1.0, 0.0)), f.x), mix(rh21(i + vec2(0.0, 1.0)), rh21(i + vec2(1.0, 1.0)), f.x), f.y);
 }
-float gRelFr = 0.0, gRelE = 0.0;          // also set by relief(): where in its bed the point lies (the riser runs from 0.5 - e to 0.5 + e)
+float gRelFr = 0.0, gRelE = 0.0, gRelH = 0.0;          // also set by relief(): where in its bed the point lies (the riser runs from 0.5 - e to 0.5 + e), and how high the bed's step rises (m, at full relief: riserAt() in main.js)
 float gRelJoint = 0.0, gRelGroove = 0.0;          // near a joint between two big blocks (a crack line, a metre or so wide), and in the groove itself
 float gRelOcc = 0.0, gRelLip = 0.0, gRelFine = 0.0;          // set by relief(): the shaded corner at the foot of a step, its worn top edge, and the fine part of the shape
 // Where the rock is a smooth slab: beds fused, few ledges, few holds. Patches some tens of metres across.
@@ -227,7 +227,7 @@ float relief(vec2 xz, float h, float ts, float slab, float fine) {
   float s = (0.65 + 0.45 * rh21(vec2(k, 7.0))) * (0.06 + 0.94 * smoothstep(0.27, 0.53, rvn(vec2(q.x / 4.5 + k * 3.1, k * 1.7))));      // how square this bed's step is: ledges come and go along their length, and die out altogether in places
   s *= 1.0 - 0.7 * slab;
   float e = min(max(0.09 + 0.08 * rh21(vec2(k, 23.0)), 0.06 * ts), 0.45);      // and how steep its riser (never thinner than a hand's breadth)
-  gRelFr = f; gRelE = e;
+  gRelFr = f; gRelE = e; gRelH = 1.7 * (s * (1.0 - 2.0 * e) + 2.0 * e);
   float st = smoothstep(0.5 - e, 0.5 + e, f);
   float d = (st - f) * s * 1.7 + (blk - 0.5) * 0.4 - gRelGroove * 0.20;
   gRelOcc = s * smoothstep(0.5 - e - 0.20, 0.5 - e, f) * (1.0 - smoothstep(0.5 - e, 0.5 + e * 0.4, f));

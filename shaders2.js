@@ -154,7 +154,7 @@ void main() {
   // ---- real relief: bedding ledges and jointed blocks. Near the climber the fine mesh carries them as geometry;
   // the same function gives the normal here, so they are lit as steps from much further away.
   vec3 N0 = N;
-  float relA = texture2D(uRelief, uv).r, relF = relA * (1.0 - smoothstep(140.0, 420.0, dist)), relOcc = 0.0, relLip = 0.0;
+  float relA = texture2D(uRelief, uv).r, relF = relA * (1.0 - smoothstep(140.0, 420.0, dist)), relOcc = 0.0, relLip = 0.0, relTall = 0.0;
   // reading the rock: rusty, shattered rock is loose; pale, clean slab has few holds; the dark lines between blocks are cracks to follow
   // Loose rock lies in beds: bands of rotten strata dipping with the rest, a few metres thick and some tens long, more of them in some
   // parts of a face than others. (Looked up by map position alone, each patch smeared into a tall curtain on a wall and the 41 m tile showed.)
@@ -170,7 +170,9 @@ void main() {
     float rz = relief(p.xz + vec2(0.0, re), vH + re * gb.y, ts, sb, fine), fz = gRelFine;
     float r0 = relief(p.xz, vH, ts, sb, fine), f0 = gRelFine;
     float relD = relF * (1.0 - smoothstep(45.0, 200.0, dist));          // the step shading carries to a far face; its hairlines, a pixel wide out there, only scribble on it
-    relOcc = gRelOcc * relD; relLip = gRelLip * relD;
+    // a step you must heave or jump for says so before you reach it: a deeper shade at its foot, a brighter lip, a darker face
+    relTall = smoothstep(1.15, 1.65, gRelH * relA) * relF * (1.0 - smoothstep(22.0, 90.0, dist));
+    relOcc = min(gRelOcc * relD * (1.0 + 1.2 * relTall), 1.7); relLip = gRelLip * relD * (1.0 + 1.5 * relTall);
     jointV = smoothstep(0.30, 0.85, gRelGroove) * relF * (1.0 - smoothstep(45.0, 170.0, dist)); slabV = sb * relF * (1.0 - looseQ) * (1.0 - gRelJoint);
     vec2 gr = gb + vec2(rx + fx - r0 - f0, rz + fz - r0 - f0) / re * relF;
     N = normalize(vec3(-gr.x, 1.0, -gr.y));
@@ -366,7 +368,7 @@ void main() {
     float edge = min(min(ouv.x, ouv.y), min(1.0 - ouv.x, 1.0 - ouv.y));
     alb = mix(alb, pa, uOrthoOn * (1.0 - psnow) * (1.0 - water) * smoothstep(0.0, 0.035, edge));
   }
-  alb *= 1.0 - (0.10 * relF + 0.16 * relN) * smoothstep(0.06, 0.34, slopeR - slope) + 0.10 * relN * smoothstep(0.06, 0.30, slope - slopeR);      // riser faces are darker, broken rock; ledges carry pale dust
+  alb *= 1.0 - (0.10 * relF + 0.16 * relN + 0.22 * relTall) * smoothstep(0.06, 0.34, slopeR - slope) + 0.10 * relN * smoothstep(0.06, 0.30, slope - slopeR);      // riser faces are darker, broken rock; ledges carry pale dust
   slabV *= (1.0 - snow) * (1.0 - grass); jointV *= (1.0 - snow) * (1.0 - grass);
 #ifdef OFFW
 #ifdef AIRLESS
