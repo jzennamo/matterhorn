@@ -46,6 +46,7 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: var(--night)
 #start.second { font-size: 18px; color: var(--ink); background: var(--plate); border: 1.5px solid rgba(255,255,255,.4); border-radius: 3px; padding: 13px 18px; clip-path: none; }
 #start.second:hover:not(:disabled) { transform: none; }
 #saveInfo { color: var(--ink); font: 600 15px var(--display); letter-spacing: .03em; }
+#logInfo { color: var(--ink); opacity: .8; font: 500 13px var(--display); letter-spacing: .03em; margin-top: 4px; }
 #start:focus-visible, #continue:focus-visible, .tbtn:focus-visible, #again:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
 #start:disabled, #continue:disabled { opacity: .45; cursor: progress; }
 #status { color: var(--muted); font-size: 14px; }
@@ -296,6 +297,7 @@ body.suit #gps .gBtns button { background: rgba(20,60,55,.35); border-color: rgb
       <span id="modeNote">The bar always refills to full when you rest.</span>
     </div>
     <div id="saveInfo" hidden></div>
+    <div id="logInfo" hidden></div>
     <div class="row"><button id="continue" type="button" disabled hidden>Continue</button><button id="start" type="button" disabled>Start climbing</button><button id="helpBtn2" type="button">Controls</button><button id="setBtn" type="button">Settings</button><span id="status">Loading terrain</span></div>
     <div id="copyright">© 2026 Joseph Zennamo · All rights reserved</div>
   </div>
@@ -340,7 +342,7 @@ body.suit #gps .gBtns button { background: rgba(20,60,55,.35); border-color: rgb
         <dt>Shift <i>· Run</i></dt><dd>Sprint. Costs stamina, and on a slope your feet can go from under you.</dd>
         <dt>Z <i>· On foot</i></dt><dd>How you take steep ground: hands on the rock (slow, sure) or on foot (quicker, but you can slip). A slip is a stumble at best and a slide at worst. Steeper, faster, downhill, loose, wet or tired all make it likelier; the HUD shows “slip risk” when it is real. An ice axe in hand stops a slide on snow. On hard, steep snow it works the same once crampons are on (X): on foot up to 45°, front-pointing above that or with Z off.</dd>
         <dt>Boulders</dt><dd>Stones from knee height up are solid. Walk round them or jump the small ones.</dd>
-        <dt>Space <i>· Jump</i></dt><dd>Jump. On a wall that means letting go.</dd>
+        <dt>Space <i>· Jump</i></dt><dd>Jump. Below a high rock step it goes for the lip; anywhere else on a wall it means letting go.</dd>
         <dt>Mouse wheel</dt><dd>Move the third-person camera in and out.</dd>
       </dl></section>
       <section><h3>Climbing</h3><dl>
@@ -380,12 +382,15 @@ body.suit #gps .gBtns button { background: rgba(20,60,55,.35); border-color: rgb
         <li><b>The sign bottom left names the ground:</b> yellow path, red-white scramble, blue climb with its grade (UIAA II to VI).</li>
         <li><b>Stamina</b> drains on steep rock and comes back on a ledge (“good stance”), at an anchor or on easy ground. Empty on a wall means a fall.</li>
         <li><b>Real fatigue</b> (chosen on the title screen): every effort and every metre climbed takes a little off the top of the stamina bar, shown hatched, and double when you work with the bar nearly empty. Resting gives almost none of it back, a hut bench a little more, and only a night at a hut (B) all of it.</li>
+        <li><b>Dying is a rescue, and it costs.</b> You are set down at your last anchor two hours later in the day. With Real fatigue you are also hurt: a fifth of your stamina is gone (two fifths at most) until you sleep at a hut.</li>
         <li><b>Grade VI</b> (74° and steeper) cannot be climbed without a rope: place an anchor first.</li>
+        <li><b>Rock steps come in three heights.</b> Low ones you walk up. A high one (chest height) takes a heave and a little stamina. One as tall as you are stops you: jump for its lip, which costs more and can miss when you are tired, or follow the ledge along to where the step runs out.</li>
         <li><b>You cannot climb down a wall.</b> Head down climbing ground without abseiling and you come off within a second.</li>
         <li><b>Brown, rubbly rock is loose.</b> Holds break there. Climb it roped or go around.</li>
         <li><b>Steep blue-white snow is hard.</b> Without crampons you slide after a second or two.</li>
         <li><b>Night above 2 400 m is cold</b> and drains health outside a hut. The Solvay hut (4 003 m) is the emergency stop.</li>
         <li><b>The climb ends back at the Hörnli hut,</b> not on the summit.</li>
+        <li><b>The logbook</b> on the title screen keeps every summit, your fastest times and your clean climbs (no falls, no rescue). The line of your best round trip shows pale beside your own track (T).</li>
         <li><b>Wind gusts</b> in overcast and storm shove you about on easy ground (stand still to brace) and drain stamina on a wall, less if you are roped.</li>
         <li><b>Verglas:</b> a storm glazes rock above 3 000 m with ice. Without crampons you skate off. The sun melts it in a few minutes.</li>
         <li><b>Lightning:</b> above 3 700 m in a storm you are warned twice, then strikes begin. A drawn ice axe draws them. Get down or into a hut.</li>

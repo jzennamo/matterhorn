@@ -13,6 +13,8 @@ const MARS = !!WLD.mars, MOON = !!WLD.moon, IO = !!WLD.io, SEA = !!WLD.sea, AIRL
 const CFG = {
   walk: 6.0, sprint: 10.5, scramble: 3.6, climb: 2.3,         // m/s along the surface
   scrambleDeg: 33, climbDeg: 48,
+  rescueHours: 2, hurtPer: 20, hurtMax: 40,                    // a rescue: hours gone from the day, and stamina off the top (per rescue, at most) until a night in a hut
+  highStep: 1.2, jumpStep: 1.6,                                  // metres a rock step rises: above the first it takes a high step (a little strength), above the second a jump for the lip. Both grow in low gravity
   staminaMax: 100, healthMax: 100, anchors: 20,
   ropeLen: 50, timeRate: 1 / 120,                               // game hours per real second
   lod: [240, 750, 1900, 4400],                                   // metres: step ½ (2 m detail) / 1 / 2 / 4 / 8
@@ -105,9 +107,9 @@ function relief(x, z, h, ts, slab) {
   const jwx = sstep(0.50, 0.62, rvn(rh21(Math.floor(pbx), 3) * 40, pbz * 0.37)) * (1 - 0.75 * slab), jwz = sstep(0.50, 0.62, rvn(pbx * 0.37, rh21(Math.floor(pbz), 11) * 40)) * (1 - 0.75 * slab);      // only some joints are open cracks
   _rel.joint = Math.max((1 - sstep(0.3, 0.7, jdx)) * jwx, (1 - sstep(0.3, 0.7, jdz)) * jwz);
   const groove = Math.max((1 - sstep(0, 0.40, jdx)) * jwx, (1 - sstep(0, 0.40, jdz)) * jwz);
-  const hw = h + (rvn(h / 5.3, 3.3) - 0.5) * 1.3;
-  const u = (hw + x * 0.11 - z * 0.07 + (rvn(x / 13 + 17, z / 13 + 17) - 0.5) * 3.4 + (rvn(x / 3.9 + 29, z / 3.9 + 29) - 0.5) * 0.8) / 1.7 + blk * 1.37;
-  const k = Math.floor(u), f = u - k, s = (0.65 + 0.45 * rh21(k, 7)) * (0.3 + 0.7 * sstep(0.24, 0.50, rvn(qx / 4.5 + k * 3.1, k * 1.7))) * (1 - 0.7 * slab), e = Math.min(Math.max(0.09 + 0.08 * rh21(k, 23), 0.06 * ts), 0.45);
+  const hw = h + (rvn(h / 5.3, 3.3) - 0.5) * 2.0 + (rvn(h / 19, 8.7) - 0.5) * 3.0;
+  const u = (hw + x * 0.30 - z * 0.19 + (rvn(x / 13 + 17, z / 13 + 17) - 0.5) * 3.4 + (rvn(x / 3.9 + 29, z / 3.9 + 29) - 0.5) * 0.8) / 1.7 + blk * 1.37;      // beds dip about 20°, so ledges cut across a face instead of following its contours
+  const k = Math.floor(u), f = u - k, s = (0.65 + 0.45 * rh21(k, 7)) * (0.06 + 0.94 * sstep(0.27, 0.53, rvn(qx / 4.5 + k * 3.1, k * 1.7))) * (1 - 0.7 * slab), e = Math.min(Math.max(0.09 + 0.08 * rh21(k, 23), 0.06 * ts), 0.45);
   _rel.f = f; _rel.e = e; _rel.s = s;
   return (sstep(0.5 - e, 0.5 + e, f) - f) * s * 1.7 + (blk - 0.5) * 0.4 - groove * 0.20;
 }
@@ -124,6 +126,14 @@ function relAmt(x, z) {
 // the ground itself: survey plus relief. Everything stands on this.
 const tanS = (x, z) => Math.hypot(hBase(x + 1, z) - hBase(x - 1, z), hBase(x, z + 1) - hBase(x, z - 1)) * 0.5;
 function hAt(x, z) { const hb = hBase(x, z), a = relAmt(x, z); return a > 0 ? hb + a * relief(x, z, hb, tanS(x, z), slabAt(x, z)) : hb; }
+// The bed step at a spot: how far its riser rises from the ledge below to the ledge above (metres), and whether the spot is on the riser itself.
+const _ris = { h: 0, on: false };
+function riserAt(x, z) {
+  const a = relAmt(x, z); _ris.h = 0; _ris.on = false;
+  if (a > 0.02) { relief(x, z, hBase(x, z), tanS(x, z), slabAt(x, z)); _ris.h = 1.7 * (a * _rel.s * (1 - 2 * _rel.e) + 2 * _rel.e); _ris.on = Math.abs(_rel.f - 0.5) < _rel.e; }
+  return _ris;
+}
+const REACH = SEA ? 9 : 1 / Math.sqrt(GRAV);          // how much higher a step you can take in this gravity (in the sea the thruster pack lifts you over any of them)
 // the ground as drawn this frame: the relief is built as geometry only round the climber, so far-off animals stand on the smooth survey
 function hDraw(x, z) {
   const hb = hBase(x, z), c = U.uRelC.value; if (!c.z) return hb;
@@ -136,7 +146,7 @@ function clearRelief(x, z, r0, r1) {            // level ground for huts and arr
 }
 function buildRelief() {
   const a = new Float32Array(G * G), b = new Float32Array(G * G);
-  for (let j = 8; j < G - 8; j++) for (let i = 8; i < G - 8; i++) {
+  if (!MOON) for (let j = 8; j < G - 8; j++) for (let i = 8; i < G - 8; i++) {          // the Moon's slopes are regolith: no bedded ledges there
     const k = j * G + i;
     if (lakeId[k]) continue;
     const gx = (H[k + 1] - H[k - 1]) / (2 * cell), gz = (H[k + G] - H[k - G]) / (2 * cell), gl = Math.hypot(gx, gz);
@@ -145,7 +155,9 @@ function buildRelief() {
     const snowLine = 3080 - gz * inv * 380 - (1 - ao) * 520, sMax = lerp(0.25, 0.37, sstep(2900, 4300, h)) + 0.07 * gz / gl;
     if (!OFF && h > snowLine && 1 - inv < sMax + 0.04) continue;                    // snow and firn slopes stay smooth
     const turf = OFF ? 0 : 1 - sstep(2450, 2950, h);                                  // down where grass grows, only ground steep enough to be bare rock
-    a[k] = sstep(lerp(0.62, 0.80, turf), lerp(0.95, 1.14, turf), gl) * (1 - 0.55 * sstep(1.9, 4.0, gl)) * (1 - maps[k * 3 + 2] / 255);      // from scrambling ground up; less on the steepest walls, where steps get too narrow to build
+    // Ledges from about 40° and whole by the angle where climbing begins (49°): on gentler ground a 1.7 m bed makes a tread two or three
+    // metres wide, which reads as farm terraces, not rock. Less on the steepest walls, where steps get too narrow to build.
+    a[k] = sstep(lerp(0.84, 0.95, turf), lerp(1.15, 1.28, turf), gl) * (1 - 0.55 * sstep(1.9, 4.0, gl)) * (1 - maps[k * 3 + 2] / 255);
   }
   for (let pass = 0; pass < 2; pass++) {
     for (let j = 0; j < G; j++) for (let i = 1; i < NC; i++) { const k = j * G + i; b[k] = (a[k - 1] + 2 * a[k] + a[k + 1]) * 0.25; }
@@ -227,8 +239,8 @@ let normBitmap = null;
 async function loadData(progress) {
   progress('Loading terrain');
   // 2 m normals are a large texture: desktop only, and optional if it fails to load
-  const hiNormals = isTouch ? null : fetch(WLD.dir + 'normal2m.jpg').then((r) => (r.ok ? r.blob() : null)).then((b) => b && createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })).catch(() => null);
-  const detP = isTouch ? null : decodePNG(WLD.dir + 'detail8.png').catch(() => null);     // optional: 2 m height detail
+  const hiNormals = LITE ? null : fetch(WLD.dir + 'normal2m.jpg').then((r) => (r.ok ? r.blob() : null)).then((b) => b && createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })).catch(() => null);
+  const detP = LITE ? null : decodePNG(WLD.dir + 'detail8.png').catch(() => null);     // optional: 2 m height detail
   const farP = Promise.all([fetch(WLD.dir + 'far.json').then((r) => r.json()), decodePNG(WLD.dir + 'far16.png'), OFF ? fetchBitmap(WLD.dir + 'farcol.jpg').catch(() => null) : null, IO ? fetchBitmap(WLD.dir + 'lava.png').catch(() => null) : null]).then(([m, hp, col, lava]) => ({ m, hp, col, lava })).catch(() => null);   // optional: the mountains beyond the square
   const [m, hp, mp] = await Promise.all([fetch(WLD.dir + 'meta.json').then((r) => r.json()), decodePNG(WLD.dir + 'height16.png'), decodePNG(WLD.dir + 'maps.png')]);
   normBitmap = await hiNormals;
@@ -493,7 +505,7 @@ function makeFar() {
     nd[k] = (-sx * il * 0.5 + 0.5) * 255; nd[k + 1] = (-sz * il * 0.5 + 0.5) * 255; nd[k + 2] = clamp(0.86 - (around - h) / 420, 0.3, 1) * 255; nd[k + 3] = 255;
   }
   const nT = new THREE.DataTexture(nd, n, n, THREE.RGBAFormat); nT.minFilter = THREE.LinearMipmapLinearFilter; nT.magFilter = THREE.LinearFilter; nT.generateMipmaps = true; nT.needsUpdate = true;
-  const step = isTouch ? 4 : 2, c = (n - 1) / step + 1, pos = new Float32Array(c * c * 3), idx = new Uint32Array((c - 1) * (c - 1) * 6);
+  const step = LITE ? 4 : 2, c = (n - 1) / step + 1, pos = new Float32Array(c * c * 3), idx = new Uint32Array((c - 1) * (c - 1) * 6);
   for (let j = 0; j < c; j++) for (let i = 0; i < c; i++) { const k = (j * c + i) * 3; pos[k] = i * step; pos[k + 2] = j * step; }
   let q = 0;
   for (let j = 0; j < c - 1; j++) for (let i = 0; i < c - 1; i++) { const a = j * c + i, b = a + 1, e = a + c, f = e + 1; idx[q++] = a; idx[q++] = e; idx[q++] = b; idx[q++] = b; idx[q++] = e; idx[q++] = f; }
@@ -521,7 +533,7 @@ const TERRAIN_U = ['uSun', 'uSunCol', 'uTime', 'uFog', 'uStorm', 'uNoise', 'uHei
 // The chunked terrain leaves a hole exactly where it lies.
 const rock = { mesh: null, half: 0, hole: { value: new THREE.Vector3() }, snap: 0.48 };
 function makeRock() {
-  const step = isTouch ? 0.24 : 0.16, n = isTouch ? 120 : 300, half = (n * step) / 2, m = n + 3;
+  const step = LITE ? 0.24 : 0.16, n = LITE ? 120 : 300, half = (n * step) / 2, m = n + 3;
   const pos = new Float32Array(m * m * 3), idx = new Uint32Array((m - 1) * (m - 1) * 6);
   for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
     const k = (j * m + i) * 3, skirt = i === 0 || j === 0 || i === m - 1 || j === m - 1;
@@ -646,7 +658,7 @@ function updateTerrainLOD() {
 let shadowRT, shadowScene, shadowCam;
 const lastShadowSun = new THREE.Vector3();
 function makeShadow() {
-  const size = renderer.capabilities.maxTextureSize >= 4096 && !isTouch ? 2048 : 1024;
+  const size = renderer.capabilities.maxTextureSize >= 4096 && !LITE ? 2048 : 1024;
   shadowRT = new THREE.WebGLRenderTarget(size, size, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false });
   U.uShadow.value = shadowRT.texture;
   shadowScene = new THREE.Scene(); shadowCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -738,7 +750,7 @@ function nearestTree(x, z, maxD) {
 }
 let treeShadowScene = null;
 function updateTreeLOD() {
-  const c = camera.position, far = isTouch ? 350 : 700;
+  const c = camera.position, far = LITE ? 350 : 700;
   for (const t of treeLOD) { const near = Math.hypot(t.x - c.x, t.z - c.z) - t.r < far; t.hi.visible = near; t.lo.visible = !near; }
 }
 function makeTrees() {
@@ -813,7 +825,7 @@ function updateMeadow() {
   for (const m of meadowMeshes) m.visible = !OFF && lo < 3260;
 }
 function makeGrass() {
-  const n = isTouch ? 60000 : 170000, seed = new Float32Array(n * 3), rnd = mulberry(21);
+  const n = LITE ? 60000 : 170000, seed = new Float32Array(n * 3), rnd = mulberry(21);
   for (let i = 0; i < n * 3; i++) seed[i] = rnd();
   const rnd4 = new Float32Array(n * 4), rndB = mulberry(4021);          // its own dice for everything that is not where the blade stands
   for (let i = 0; i < n * 4; i++) rnd4[i] = rndB();
@@ -830,7 +842,7 @@ function makeGrass() {
 
 // Wildflowers: one small plant (stem, two leaves, six petals, an eye), instanced around the walker.
 function makeFlowers() {
-  const n = isTouch ? 6000 : 22000, seed = new Float32Array(n * 3), rnd = mulberry(77);
+  const n = LITE ? 6000 : 22000, seed = new Float32Array(n * 3), rnd = mulberry(77);
   for (let i = 0; i < n * 3; i++) seed[i] = rnd();
   const pos = [], part = [], idx = [];
   const v = (x, y, z, p) => { pos.push(x, y, z); part.push(p); return part.length - 1; };
@@ -859,7 +871,7 @@ function makeFlowers() {
 let snowMat;
 function makeSnow() {
   // every flake is a quad drawn as a streak along its own motion; see SNOW_VS
-  const n = isTouch ? 9000 : 28000, seed = new Float32Array(n * 4), rnd = mulberry(5);
+  const n = LITE ? 9000 : 28000, seed = new Float32Array(n * 4), rnd = mulberry(5);
   for (let i = 0; i < n * 4; i++) seed[i] = rnd();
   const geo = new THREE.InstancedBufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, -1, 1, 0, 1, 1, 0], 3));
@@ -874,11 +886,11 @@ function makeSnow() {
 
 // ───────────────────────── graphics tiers, aerial photo ─────────────────────────
 let post = null, autoTier = null, orthoWant = 0;
-const gfxTier = () => (PREF.quality !== 'auto' ? PREF.quality : autoTier || (isTouch ? 'low' : 'high'));
+const gfxTier = () => (PREF.quality !== 'auto' ? PREF.quality : autoTier || (LITE ? 'low' : isTouch ? 'medium' : 'high'));
 function applyGfx() {
   const t = gfxTier();
   U.uCloudQ.value = t === 'high' ? 1 : 0;
-  if (post) post.shafts = t === 'high';
+  if (post) { post.shafts = t === 'high'; post.fxaa = t === 'high'; }
   if (t === 'high' && orthoWant === 4) loadOrtho8();
   if (starPts) starPts.geometry.setDrawRange(0, t === 'low' ? 3200 : Infinity);        // Low keeps the stars to about magnitude 5.5
 }
@@ -894,7 +906,7 @@ const fetchBitmap = (url, size) => fetch(url).then((r) => { if (!r.ok) throw new
 // SWISSIMAGE aerial photo, 2 m per pixel (1.3 m on High). Arrives after the game is up and fades in.
 function loadOrtho() {
   const max = renderer.capabilities.maxTextureSize;
-  fetchBitmap(WLD.dir + 'ortho4k.jpg', isTouch || max < 4096 ? 2048 : 0).then((bm) => { setOrtho(bm, 4); applyGfx(); }).catch(() => {});
+  fetchBitmap(WLD.dir + 'ortho4k.jpg', LITE || max < 4096 ? 2048 : 0).then((bm) => { setOrtho(bm, 4); applyGfx(); }).catch(() => {});
 }
 let ortho8Asked = false;
 function loadOrtho8() {
@@ -972,7 +984,7 @@ function updateStars() {
 // pad.js reads the hardware; this maps it onto the game. Buttons are numbered as on a standard gamepad (0 bottom, 1 right, 2 left, 3 top...).
 let padRunLock = false, padRep = 0, padDir = null, padFocus = null;
 const padRun = () => pad.btn[7] || padRunLock;
-const padHints = [[/Press X for/, () => `Press ${padName(3)} for`], [/press X\b/, () => `press ${padName(3)}`], [/\(X\)/, () => `(${padName(3)})`], [/\(E\)/, () => `(${padName(1)})`],
+const padHints = [[/Press X for/, () => `Press ${padName(3)} for`], [/press X\b/, () => `press ${padName(3)}`], [/\(X\)/, () => `(${padName(3)})`], [/\(E\)/, () => `(${padName(1)})`], [/\(Space\)/, () => `(${padName(0)})`],
   [/Abseil with R\./, () => `Abseil with ${padName(2)}.`], [/J switches/, () => `${padName(5)} switches`], [/Press C to/, () => `Press ${padName(6)} to`], [/bivouac \(B\)/, () => `bivouac (${padName(6)})`]];
 // The key plate bottom right and the Controls buttons name the controller's buttons while it is the thing being used.
 let keysFor = '';
@@ -1293,9 +1305,10 @@ function boulderPush(p, pr) {
 
 const huts = [];
 function makeHuts() {
-  const pos = [], col = [], glow = [], loc = [], M = new THREE.Matrix4(), R = new THREE.Matrix4(), v = new THREE.Vector3();
+  const pos = [], col = [], glow = [], loc = [], eav = [], M = new THREE.Matrix4(), R = new THREE.Matrix4(), v = new THREE.Vector3();
+  let eave = [0, 0];          // the building in hand: the height of its eaves' edge above its floor, and how far they overhang (0, 0: no roof to speak of)
   const C = (hex) => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
-  const tri = (a, b, c, k, g = 0) => { for (const p of [a, b, c]) { v.set(p[0], p[1], p[2]).applyMatrix4(M); pos.push(v.x, v.y, v.z); loc.push(v.x - M.elements[12], v.y - M.elements[13], v.z - M.elements[14]); col.push(k[0], k[1], k[2]); glow.push(g); } };
+  const tri = (a, b, c, k, g = 0) => { for (const p of [a, b, c]) { v.set(p[0], p[1], p[2]).applyMatrix4(M); pos.push(v.x, v.y, v.z); loc.push(v.x - M.elements[12], v.y - M.elements[13], v.z - M.elements[14]); col.push(k[0], k[1], k[2]); glow.push(g); eav.push(eave[0], eave[1]); } };
   const quad = (a, b, c, d, k, g) => { tri(a, b, c, k, g); tri(a, c, d, k, g); };
   const box = (x0, y0, z0, x1, y1, z1, k, g) => {
     const p = [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], [x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]];
@@ -1320,6 +1333,7 @@ function makeHuts() {
     }
     const { cx, cz, yaw, lo, hi } = best, y0 = Math.min(hi - 0.25, lo + 2.2), hw = o.hw, hd = o.hd, top = o.h2 || o.h1, e = 0.6;      // on steep ground the back of the hut is dug into the slope
     M.makeTranslation(cx, y0, cz).multiply(R.makeRotationY(-yaw));
+    eave = o.hab ? [0, 0] : [top - (e * o.rise) / hd, e];
     if (o.hab) {          // Mars: a white habitat module on legs, an airlock, a solar array, a mast
       const legH = lo - y0 - 1.2;
       for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(sx * (hw - 0.6) - 0.16, legH, sz * (hd - 0.5) - 0.16, sx * (hw - 0.6) + 0.16, 0.7, sz * (hd - 0.5) + 0.16, steel);
@@ -1390,6 +1404,7 @@ function makeHuts() {
   hut(POI[1], { hw: 10, hd: 5.5, h1: 3.4, h2: 8.8, rise: 2.8, far: 22, wall1: C(0x8a8580), wall2: C(0x6a665f), roof: C(0x2f3338), shutter: C(0xa32020), flag: true });
   hut(POI[2], { hw: 2.8, hd: 2.0, h1: 2.6, rise: 1.3, far: 6, wall1: C(0x6b4a2c), roof: C(0x3a3a3a), shutter: C(0x3a2a1a) });
   }
+  eave = [0, 0];
   if (OFF) {          // the rim: a survey beacon in bands of orange and white
     const q = POI[3], x = q.x + 2.5, z = q.z + 1.5;
     M.makeTranslation(x, hAt(x, z) - 0.3, z);
@@ -1432,6 +1447,7 @@ function makeHuts() {
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   geo.setAttribute('aGlow', new THREE.Float32BufferAttribute(glow, 1));
+  geo.setAttribute('aEave', new THREE.Float32BufferAttribute(eav, 2));
   geo.setAttribute('aLocal', new THREE.Float32BufferAttribute(loc, 3));         // metres from the building's own corner: exact where world coordinates are not
   const m = new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader: SH2.PROP_VS, fragmentShader: SH2.PROP_FS, side: THREE.DoubleSide,
     uniforms: pick('uSun', 'uSunCol', 'uTime', 'uFog', 'uStorm', 'uNoise', 'uShadow', 'uCell') }));
@@ -1667,6 +1683,9 @@ function buildRoute() {
 
 // ───────────────────────── game state ─────────────────────────
 const isTouch = matchMedia('(pointer: coarse)').matches;
+// A phone, or a tablet that does not say it has the memory: the light build (coarser ground, fewer blades, no 2 m normals, Low graphics).
+// A touch device that reports 8 GB and a tablet's screen gets the full one, at Medium. (iPads do not report memory, so they stay light.)
+const LITE = isTouch && !((navigator.deviceMemory || 0) >= 8 && Math.min(screen.width, screen.height) >= 600);
 const S = {
   mode: 'title',            // title | play | fly
   pos: new THREE.Vector3(), heading: 0, moveKind: 'walk', slopeDeg: 0, moving: false,
@@ -1676,6 +1695,10 @@ const S = {
   wxQ: [], gust: 0, gustT: 4, gustLeft: 0, gustDur: 1, gustAmp: 0, gustDir: 0, verglas: 0, verg: false, iceT: 0, buzz: 0, boltT: 12, warnGust: -99, warnVerg: -99, warnPick: -99,
   breath: 0, breathPh: 0, stride: 0, wasAir: false,
   fall: null, respawn: new THREE.Vector3(), summited: false, startClock: 0,
+  expo: 1,          // the eye's adaptation: 1 is the exposure as tuned
+  hurt: 0, rescues: 0,          // stamina off the top since the last night in a hut; times rescued this climb
+  toldAnchor: false, warnSleep: -999,
+  lunge: null, lipT: -99, lipDx: 0, lipDz: 1, warnLip: -99, stepX: 1e9, stepZ: 1e9, toldStep: false,          // high steps: the jump for a lip in flight; when a step last stopped you; where the last high step was paid for
   air: false, vy: 0, fp: true, bob: 0, sprinting: false,
   yaw: 0, pitch: -0.18, dist: 9, camPos: new THREE.Vector3(), flyPos: new THREE.Vector3(),
   hour: 7.1, hud: true, t: 0, orbit: 0,
@@ -1712,9 +1735,9 @@ let POI = [], TP = [];
 function teleport(p, face) {
   S.pos.set(p[0], hAt(p[0], p[1]), p[1]); S.respawn.copy(S.pos); S.safe.copy(S.pos); S.dayPrev.copy(S.pos); S.fall = null; S.tumble = null; S.stamina = stMax(); S.health = CFG.healthMax;
   if (face) S.yaw = Math.atan2(face[0] - p[0], face[1] - p[1]);
-  S.heading = S.yaw; S.camPos.set(0, 0, 0); S.rap = null; S.tree = null;
+  S.heading = S.yaw; S.camPos.set(0, 0, 0); S.rap = null; S.tree = null; S.lunge = null;
 }
-function toast(msg, ms = 2600) { const el = $('toast'); if (pad.last) msg = padHint(msg); el.textContent = msg; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), ms); }
+function toast(msg, ms = 2600) { toast.at = S.t; const el = $('toast'); if (pad.last) msg = padHint(msg); el.textContent = msg; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), ms); }
 
 function syncAnchors() {
   const m4 = new THREE.Matrix4(); anchors.forEach((p, i) => { m4.makeTranslation(p.x, p.y + 0.25, p.z); anchorMesh.setMatrixAt(i, m4); });
@@ -1784,6 +1807,24 @@ function treeShake(t) {                 // how hard, and which way, this tree is
   const u = U.uShake.value, on = Math.hypot(u.x - t.x, u.y - t.z) < 0.6;
   _sk.x = on ? u.z : 0; _sk.z = on ? u.w : 0; return _sk;
 }
+// A jump on rock with a high step above you goes for its lip: strength spent at once, and tired arms can miss. Lands you on the ledge above.
+function lungeForLip() {
+  const kind = S.moveKind; if (S.lunge || (kind !== 'climb' && kind !== 'scramble' && kind !== 'steep')) return false;
+  const p = S.pos, gx = (hBase(p.x + 0.6, p.z) - hBase(p.x - 0.6, p.z)) / 1.2, gz = (hBase(p.x, p.z + 0.6) - hBase(p.x, p.z - 0.6)) / 1.2, gl = Math.hypot(gx, gz);
+  if (gl < 0.3 || riserAt(p.x, p.z).on) return false;
+  const held = S.t - S.lipT < 1.5, ux = held ? S.lipDx : gx / gl, uz = held ? S.lipDz : gz / gl; let d0 = -1, H = 0;
+  for (let d = 0.08; d <= 1.0; d += 0.08) { const r = riserAt(p.x + ux * d, p.z + uz * d); if (r.on) { d0 = d; H = r.h; break; } }          // the riser straight above, within arm's reach
+  if (d0 < 0 || H < CFG.highStep * REACH) return held;          // nothing to go for (stopped at a step a moment ago: no letting go by mistake)
+  let d1 = d0; while (d1 < d0 + 1.4 && riserAt(p.x + ux * d1, p.z + uz * d1).on) d1 += 0.06;
+  d1 += 0.16;
+  const cost = 6 + 6 * clamp((H / REACH - CFG.highStep) / (2.0 - CFG.highStep), 0, 1);
+  if (S.stamina < cost) { toast('Too tired for that move. Rest on the ledge first.', 2600); return true; }
+  S.stamina -= cost;
+  if (Math.random() < clamp((22 - S.stamina) / 55, 0, 0.4)) { startFall(roped() ? 'You missed the lip!' : 'You missed the lip, and there is no rope!'); return true; }
+  const x1 = p.x + ux * d1, z1 = p.z + uz * d1;
+  S.lunge = { x0: p.x, y0: p.y, z0: p.z, x1, y1: hAt(x1, z1), z1, t: 0, T: 0.42 }; S.lipT = -99; sfx.step('rock', 1.4);
+  return true;
+}
 function jump() {
   if (SEA) {          // the thruster pack: a kick up off the bottom, and holding Space keeps it firing (it runs on your suit power)
     if (S.mode !== 'play' || S.fall || S.rap || S.deep || S.stamina < 3) return;
@@ -1791,11 +1832,20 @@ function jump() {
   }
   if (S.mode !== 'play' || S.fall || S.air || S.deep || S.rap) return;
   if (S.tree) { const t = S.tree; S.tree = null; S.air = true; S.vy = 4.5; S.pos.x += Math.sin(t.ang) * 0.6; S.pos.z += Math.cos(t.ang) * 0.6; return; }
+  if (lungeForLip()) return;
   if (S.moveKind === 'climb' || (S.moveKind === 'ice' && S.slopeDeg >= 40)) return startFall(roped() ? 'You jumped off the wall!' : 'You jumped off the wall, and there is no rope!');
   if (S.stamina < 5) return;
   S.air = true; S.vy = 6.8; S.stamina -= 5;
 }
-function die(msg) { toast(msg, 4200); S.sunk = false; S.rap = null; S.tree = null; S.tumble = null; S.pos.copy(S.respawn); S.health = CFG.healthMax; S.stamina = stMax(); S.air = false; S.vy = 0; S.camPos.set(0, 0, 0); flash(1); }
+// Dying is being rescued, and a rescue costs: hours gone from the day (so the dark and the weather come sooner), and a hurt that takes
+// strength off the top until a night in a hut. Without a price, nothing the mountain does to you matters.
+function die(msg) {
+  const firstHurt = S.real && !S.hurt;
+  S.rescues++; if (S.real) S.hurt = Math.min(CFG.hurtMax, S.hurt + CFG.hurtPer);          // the hurt is part of Real fatigue: Forgiving keeps its promise of a full bar
+  S.moonT += CFG.rescueHours / 24; S.hour = (S.hour + CFG.rescueHours) % 24;
+  toast(`${msg} The rescue cost you ${CFG.rescueHours} hours${!S.real ? '' : firstHurt ? ', and you are hurt: less strength until you sleep at a hut' : ', and you are hurt again'}.`, firstHurt ? 7500 : 5200);
+  S.lunge = null; S.sunk = false; S.rap = null; S.tree = null; S.tumble = null; S.pos.copy(S.respawn); S.health = CFG.healthMax * 0.7; S.stamina = stMax(); S.air = false; S.vy = 0; S.camPos.set(0, 0, 0); flash(1);
+}
 function toggleView() { if (S.mode !== 'play') return; S.fp = !S.fp; PREF.third = !S.fp; applyPrefs(); S.camPos.set(0, 0, 0); toast(S.fp ? (isTouch ? 'First person · GPS button shows where you are' : 'First person · Q takes out the GPS') : 'Third person', S.fp ? 3200 : 1400); }
 function toggleFly() { if (S.mode === 'play') { S.mode = 'fly'; S.flyPos.copy(camera.position); } else if (S.mode === 'fly') { S.mode = 'play'; S.camPos.set(0, 0, 0); } }
 const lastAnchor = () => anchors[anchors.length - 1];
@@ -1803,11 +1853,17 @@ const roped = () => { const a = lastAnchor(); return a && a.distanceTo(S.pos) < 
 
 // ───────────────────────── what is underfoot ─────────────────────────
 let NOISE = null;
-function noiseA(x, z, scale) {            // the shader's own noise tile, read the same way: rock is loose where it looks loose
+function noiseUV(tu, tv, ch) {            // the shader's own noise tile, read the same way (ch: 0 red .. 3 alpha)
   if (!NOISE) return 0;
-  const u = (x / scale) * 256 - 0.5, v = (z / scale) * 256 - 0.5, i = Math.floor(u), j = Math.floor(v), fx = u - i, fy = v - j;
-  const at = (a, b) => NOISE[((((b % 256) + 256) % 256) * 256 + (((a % 256) + 256) % 256)) * 4 + 3];
+  const u = tu * 256 - 0.5, v = tv * 256 - 0.5, i = Math.floor(u), j = Math.floor(v), fx = u - i, fy = v - j;
+  const at = (a, b) => NOISE[((((b % 256) + 256) % 256) * 256 + (((a % 256) + 256) % 256)) * 4 + ch];
   return ((at(i, j) * (1 - fx) + at(i + 1, j) * fx) * (1 - fy) + (at(i, j + 1) * (1 - fx) + at(i + 1, j + 1) * fx) * fy) / 255;
+}
+const noiseA = (x, z, scale) => noiseUV(x / scale, z / scale, 3);
+// Rock is loose where it looks loose: the twin of looseQ in the terrain shader (shaders2.js). Bands of rotten strata, dipping with the beds.
+function looseAt(x, z) {
+  const s = x * 0.535 + z * 0.845, b = hBase(x, z) + x * 0.30 - z * 0.19;
+  return noiseUV(s / 110, b / 64, 3) + (noiseUV(s / 900 + 0.23, b / 380 + 0.23, 0) - 0.5) * 0.12;
 }
 const surf = { snow: false, ice: false, loose: false };
 function surfaceAt(x, z, g, slopeDeg) {
@@ -1816,12 +1872,12 @@ function surfaceAt(x, z, g, slopeDeg) {
   const sMax = lerp(0.25, 0.37, sstep(2900, 4300, h)) - 0.07 * aspect + 0.10 * S.snowAdd;
   surf.snow = !OFF && h > snowLine && slope < sMax + 0.04 && waterLevelAt(x, z) < h;
   surf.ice = surf.snow && slopeDeg >= 30;                    // steep snow is hard firn or ice: crampons and axe
-  surf.loose = !surf.snow && slopeDeg >= CFG.scrambleDeg && noiseA(x, z, 41) > 0.61;
+  surf.loose = !surf.snow && slopeDeg >= CFG.scrambleDeg && looseAt(x, z) > 0.615;
   return surf;
 }
 function localSlope(x, z) { const e = 0.9, dx = (hAt(x + e, z) - hAt(x - e, z)) / (2 * e), dz = (hAt(x, z + e) - hAt(x, z - e)) / (2 * e); return Math.atan(Math.hypot(dx, dz)) / DEG; }
 // slide: lost footing on ground you can still stop on. Friction and your own scrabbling can end it; a wall below turns it into a fall.
-function startFall(msg, slide = false) { const a = roped(), p = S.pos; S.fall = { v: slide ? 3 : 2, drop: 0, path: 0, rope: !!a, limit: a ? clamp(2 * a.distanceTo(p) + 4, 6, 60) : 0, slide, snowy: S.surf === 'snow' || S.surf === 'ice' }; S.falls++; S.slipT = 0; S.tumble = null; toast(msg, 3000); }
+function startFall(msg, slide = false) { const a = roped(), p = S.pos; S.lunge = null; S.fall = { v: slide ? 3 : 2, drop: 0, path: 0, rope: !!a, limit: a ? clamp(2 * a.distanceTo(p) + 4, 6, 60) : 0, slide, snowy: S.surf === 'snow' || S.surf === 'ice' }; S.falls++; S.slipT = 0; S.tumble = null; toast(msg, 3000); }
 // Steep ground can be taken on foot or with hands on the rock.
 function toggleGait() {
   if (S.mode !== 'play') return;
@@ -1847,7 +1903,7 @@ function toggleTools() {
   S.tools = !S.tools; $('bAxe').classList.toggle('active', S.tools);
   toast(S.tools ? 'Crampons on, ice axe in hand' : 'Crampons off, axe back on the pack', 1800);
 }
-const stMax = () => CFG.staminaMax - (S.real ? S.fatigue : 0);
+const stMax = () => Math.max(20, CFG.staminaMax - (S.real ? S.fatigue + S.hurt : 0));
 function updateFatigue(dt) {            // every effort takes a little off the top of the bar; only a night at a hut gives it all back
   const spent = S.stPrev - S.stamina; S.stPrev = S.stamina;
   const rise = S.pos.y - S.fatY; S.fatY = S.pos.y;
@@ -1880,12 +1936,54 @@ function bivouac() {
   if (!hut) return toast('You can only bivouac at a hut', 2200);
   if (S.hour > 5.5 && S.hour < 16) return toast('Too early to sleep. The huts take you in from 16:00.', 2800);
   const cap = Math.round(stMax()), n = S.day ? S.day.n : 1;
-  S.fatigue = 0; S.fatWarn = 100; S.spentOut = false;
+  const mended = S.hurt > 0;
+  S.fatigue = 0; S.hurt = 0; S.fatWarn = 100; S.spentOut = false;
   S.moonT += ((6 - S.hour + 24) % 24) / 24; S.hour = 6; S.health = CFG.healthMax; S.stamina = CFG.staminaMax; S.respawn.copy(S.pos); S.safe.copy(S.pos); S.nights++; flash(1);
-  const text = daySummary(hut, cap);
+  const text = daySummary(hut, cap) + (mended ? '\nA night in a bunk has mended your hurts.' : '');
   S.day = newDay(n + 1); S.dayPrev.copy(S.pos);
   showCard(`${hut.name} · 06:00`, `Day ${n} done`, text, `Start day ${n + 1}`);
   saveGame();
+}
+// ── the logbook: every climb that reached the top, kept on this device, world by world. The best round trip leaves its line on the mountain.
+const LOG_KEY = WID === 'matterhorn' ? 'mh-log-v1' : `mh-log-${WID}-v1`;
+function readLog() { try { const d = JSON.parse(store.get(LOG_KEY) || 'null'); if (d && d.v === 1 && Array.isArray(d.climbs)) return d; } catch (e) { /* a fresh book */ } return { v: 1, climbs: [], best: {}, ghost: null }; }
+function logSummit() {            // on top: a line for this climb. Returns what to tell the climber
+  const L = readLog(), was = L.best.summit;
+  L.climbs.push({ at: Date.now(), summit: Math.round(S.summitMs), round: 0, falls: S.falls, rescues: S.rescues, anchors: S.anchorsUsed, nights: S.nights, real: S.real }); if (L.climbs.length > 40) L.climbs.shift();
+  if (!was || S.summitMs < was) L.best.summit = Math.round(S.summitMs);
+  store.set(LOG_KEY, JSON.stringify(L));
+  return !was ? 'Your first time on top here: it is in your logbook.' : S.summitMs < was ? `Your fastest ascent here: the best was ${fmtTime(was)}.` : `Your best to the top here is ${fmtTime(was)}.`;
+}
+function logDone() {              // down safe: the climb is whole
+  const L = readLog(), was = L.best.round, c = L.climbs[L.climbs.length - 1], ms = Math.round(S.playMs);
+  if (c && !c.round) { c.round = ms; c.falls = S.falls; c.rescues = S.rescues; c.anchors = S.anchorsUsed; c.nights = S.nights; c.dark = !!(S.nightSeen || S.nights); }
+  const clean = S.falls === 0 && S.rescues === 0, best = !was || ms < was;
+  if (best) {
+    L.best.round = ms;
+    const P = track.pts, step = Math.max(1, Math.ceil(P.length / 1400)), g = [];          // the line you took, thinned to fit
+    let carry = false;          // a break in the track (a rescue, a rope) must survive the thinning, or the line jumps across it
+    for (let i = 0; i < P.length; i++) { carry = carry || !!P[i].brk; if (i % step === 0 || i === P.length - 1) { g.push(Math.round(P[i].x * 10), Math.round(P[i].y * 10), Math.round(P[i].z * 10), carry ? 1 : 0); carry = false; } }
+    L.ghost = { ms, pts: g };
+  }
+  if (clean) L.best.clean = (L.best.clean | 0) + 1;
+  store.set(LOG_KEY, JSON.stringify(L)); if (best) setGhost(L.ghost);
+  return `${!was ? 'Your first full climb here' : best ? `Your fastest round trip here: the best was ${fmtTime(was)}` : `Your best round trip here is ${fmtTime(was)}`}.${clean ? ' No falls and no rescue: a clean climb.' : ''}${best && L.ghost.pts.length >= 8 ? ' Your line is kept: next time it shows beside your track (T).' : ''}`;
+}
+function logLine() {              // for the title screen
+  const L = readLog(), n = L.climbs.length; if (!n) return '';
+  const full = L.climbs.filter((c) => c.round).length;
+  return `Logbook: ${n} summit${n > 1 ? 's' : ''}${full ? `, ${full} down safe` : ''} · fastest to the top ${fmtTime(L.best.summit)}${L.best.round ? ` · up and back ${fmtTime(L.best.round)}` : ''}${L.best.clean ? ` · ${L.best.clean} clean` : ''}`;
+}
+// The ghost: the line of your best round trip, drawn pale beside your own track (T) so you can see where you went then.
+const ghost = { line: null };
+function setGhost(g) {
+  if (ghost.line) { scene.remove(ghost.line); ghost.line.geometry.dispose(); ghost.line.material.dispose(); ghost.line = null; }
+  if (!g || !Array.isArray(g.pts) || g.pts.length < 8) return;
+  const pos = [], q = g.pts;
+  for (let i = 0; i + 7 < q.length; i += 4) { if (q[i + 7]) continue; pos.push(q[i] / 10, q[i + 1] / 10 + 0.35, q[i + 2] / 10, q[i + 4] / 10, q[i + 5] / 10 + 0.35, q[i + 6] / 10); }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  ghost.line = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0xffe9a8, transparent: true, opacity: 0.75, fog: false, depthWrite: false }));
+  ghost.line.frustumCulled = false; ghost.line.renderOrder = 2; ghost.line.visible = track.show; scene.add(ghost.line);
 }
 function showCard(sign, title, text, button, eclipse = false) { $('eclipse').hidden = !eclipse; $('sumSign').textContent = sign; $('sumH').textContent = title; $('sumP').textContent = text; $('again').textContent = button; $('summit').classList.add('on'); if (document.exitPointerLock) document.exitPointerLock(); }
 const fmtTime = (ms) => { const t = ms / 1000; return `${Math.floor(t / 60)} min ${Math.floor(t % 60)} s`; };
@@ -1931,6 +2029,13 @@ function updatePlayer(dt) {
     return;
   }
 
+  if (S.lunge) {                   // going for a lip: up and over in a moment
+    const L = S.lunge; L.t += dt; const k = Math.min(1, L.t / L.T), e = k * k * (3 - 2 * k);
+    p.x = lerp(L.x0, L.x1, e); p.z = lerp(L.z0, L.z1, e); p.y = lerp(L.y0, L.y1, Math.min(1, e * 1.25)) + 0.12 * Math.sin(Math.PI * k);
+    S.moveKind = 'climb'; S.moving = true; S.sprinting = false; S.stance = false; climber.phase += dt * 7;
+    if (k >= 1) { S.lunge = null; p.y = hAt(p.x, p.z); }
+    return;
+  }
   if (S.tree) {                    // on a trunk: up, down and round it; branches make it a ladder, so it is easy but not free
     const t = S.tree, base = hAt(t.x, t.z), maxUp = t.h * 0.8;
     const fz = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) + touch.mz + pad.mz;
@@ -2005,7 +2110,9 @@ function updatePlayer(dt) {
   if ((kind === 'climb' || kind === 'scramble') && relAmt(p.x, p.z) > 0.3) { hAt(p.x, p.z); jointK = _rel.joint; slabK = sf.loose ? 0 : slabAt(p.x, p.z) * (1 - jointK); }
   const hardDeg = kind === 'climb' ? slopeDeg + 8 * slabK - 4 * jointK : slopeDeg;
   S.surf = deep ? 'water' : sf.ice ? 'ice' : sf.snow ? 'snow' : sf.loose ? 'loose' : slabK > 0.5 ? 'slab' : jointK > 0.5 ? 'crack' : '';
-  if (S.surf === 'slab' && !S.toldSlab) { S.toldSlab = true; toast('Smooth slab: few holds, harder going. Stepped rock and dark crack lines are easier.', 4200); }
+  const quiet = toast.at == null || S.t - toast.at > 6;          // one thing at a time: a new lesson waits for the last to be read
+  if (kind === 'climb' && !S.toldAnchor && !anchors.length && !S.fall && quiet) { S.toldAnchor = true; toast(isTouch ? 'Steep rock. Tap Anchor to place one: on the rope a fall is caught, and a bad one takes you back to your last anchor, not to the valley.' : 'Steep rock. Place an anchor (E): on the rope a fall is caught, and a bad one takes you back to your last anchor, not to the valley.', 6500); }
+  else if (S.surf === 'slab' && !S.toldSlab && quiet) { S.toldSlab = true; toast('Smooth slab: few holds, harder going. Stepped rock and dark crack lines are easier.', 4200); }
   else if (S.surf === 'crack' && kind === 'climb' && !S.toldCrack && S.toldSlab) { S.toldCrack = true; toast('A crack line: good holds, easier climbing.', 3000); }
   S.grade = kind === 'climb' ? (hardDeg < 55 ? 'II' : hardDeg < 62 ? 'III' : hardDeg < 68 ? 'IV' : hardDeg < 74 ? 'V' : 'VI') : '';
   S.stance = false; S.downT = Math.max(0, S.downT - dt * 0.5);
@@ -2075,6 +2182,18 @@ function updatePlayer(dt) {
     v *= 1 - 0.3 * storm;
     let gm = grade, step = 1;
     if (!deep && !S.air && relAmt(p.x, p.z) > 0.02) step = 0, gm = clamp((hAt(p.x + dx * 0.22, p.z + dz * 0.22) - hAt(p.x - dx * 0.06, p.z - dz * 0.06)) / 0.28, -5, 5);      // real steps: quick across the ledge, slow up the riser
+    // A step you cannot simply walk up: from the ledge below, a high one takes a heave (strength, once); a very high one stops you
+    // until you jump for its lip, or follow the ledge along to where the step runs out.
+    if (!step && grade > 0.15 && v > 0 && (kind === 'climb' || kind === 'scramble' || kind === 'steep') && !riserAt(p.x, p.z).on) {
+      const r = riserAt(p.x + dx * 0.25, p.z + dz * 0.25), H = r.on ? r.h / REACH : 0;
+      if (H >= CFG.jumpStep) {
+        v = 0; S.lipT = S.t; S.lipDx = dx; S.lipDz = dz;
+        if (S.t - S.warnLip > 7) { S.warnLip = S.t; toast(isTouch ? 'Too high to step up. Tap Jump to go for the lip, or follow the ledge to where the step runs out.' : 'Too high to step up. Jump for the lip (Space), or follow the ledge to where the step runs out.', 4200); }
+      } else if (H >= CFG.highStep && Math.hypot(p.x - S.stepX, p.z - S.stepZ) > 0.6) {
+        S.stepX = p.x; S.stepZ = p.z; S.stamina = Math.max(0, S.stamina - (1.5 + 3 * (H - CFG.highStep) / (CFG.jumpStep - CFG.highStep)));
+        if (!S.toldStep) { S.toldStep = true; toast('A high step: each one takes a little strength. Lower steps are free.', 3400); }
+      }
+    }
     const hs = (v * s) / Math.sqrt(1 + gm * gm);
     p.x = clamp(p.x + dx * hs * dt, 30, SIZE - 30); p.z = clamp(p.z + dz * hs * dt, 30, SIZE - 30);
     climber.phase += v * s * dt * (kind === 'climb' ? 2.6 : 1.9);
@@ -2138,17 +2257,19 @@ function updatePlayer(dt) {
   for (const q of POI) {
     const d = Math.hypot(q.x - p.x, q.z - p.z);
     if (q.hut && d < 30 && S.anchorsLeft < CFG.anchors) { S.anchorsLeft = CFG.anchors; S.respawn.copy(p); S.safe.copy(p); }
+    if (q.hut && d < 30 && (S.hour >= 16 || S.hour <= 5.5) && S.t - S.warnSleep > 240 && !S.fall) { S.warnSleep = S.t; toast(`${q.name}. ${isTouch ? 'Tap Sleep' : 'Press B'} to sleep until 06:00: rested${S.hurt ? ', mended' : ''} and restocked.`, 5200); }
     if (q.summit && d < 14 && !S.summited) {
-      S.summited = true; S.summitMs = S.playMs; S.respawn.copy(p);
+      S.summited = true; S.summitMs = S.playMs; S.respawn.copy(p); const logged = logSummit();
       if (SEA) showCard(`Inner-wall crest · ${Math.round(-q.y).toLocaleString('en').replace(',', ' ')} m deep`, 'Top of the climb', `You climbed out of the Challenger Deep in ${fmtTime(S.summitMs)}: ${Math.round(q.y - POI[0].y).toLocaleString('en').replace(',', ' ')} m up the inner wall of the Mariana Trench. Above you is still ${(-q.y / 1000).toFixed(1)} km of water. To the north the wall keeps rising, all the way to the Mariana Islands and Guam. On the way you found ${sea ? sea.species.filter((q) => seen.has(q.name)).length : 0} of the ${sea ? sea.species.length : 15} kinds of animal that live down here. Now get back down to the lander base.`, 'Start down');
       else if (IO) showCard(`Boösaule · ${Math.round(q.y).toLocaleString('en').replace(',', ' ')} m`, 'Summit', `You climbed the highest mountain on Io in ${fmtTime(S.summitMs)}: ${Math.round(q.y - POI[0].y).toLocaleString('en').replace(',', ' ')} m from base camp, ${Math.round(q.y / 1000)} km above the plains. Look west: Jupiter, which was hidden behind the mountain the whole way up, now stands clear of the horizon. Every Io afternoon the sun sets behind it: stay, and watch it go.`, 'Start down', true);
       else if (MOON) showCard(`Hadley Delta · ${Math.round(q.y).toLocaleString('en').replace(',', ' ')} m`, 'Summit', `You climbed Hadley Delta in ${fmtTime(S.summitMs)}: ${Math.round(q.y - POI[0].y).toLocaleString('en').replace(',', ' ')} m up from Falcon's landing site. Below you Hadley Rille winds across the plain; over it stands Mons Hadley, and above everything hangs the Earth. Now get back down to the supply depot.`, 'Start down');
       else if (OFF) showCard(`Rim · ${Math.round(q.y).toLocaleString('en').replace(',', ' ')} m`, 'Top of the escarpment', `You climbed the Olympus Mons escarpment in ${fmtTime(S.summitMs)}: ${Math.round(q.y - POI[0].y).toLocaleString('en').replace(',', ' ')} m up from the plains. Behind you the volcano keeps rising, gently, for another 250 km to the caldera at 21 km. Now get back down to the supply depot before the night cold.`, 'Start down');
       else showCard('Gipfel · 4 476 m', 'Summit', `You stood on top of the Matterhorn after ${fmtTime(S.summitMs)}. That is half the climb: now get back down to the Hörnli hut before dark. The rope (${isTouch ? 'Rope button' : 'R'}) gets you down the steep steps.`, 'Start down');
+      $('sumP').textContent += `\n${logged}`;
     }
     if (q === POI[1] && S.summited && !S.done && d < 30) {
-      S.done = true; const ms = S.playMs;
-      showCard(OFF ? `${POI[1].name} · ${Math.round(SEA ? -POI[1].y : POI[1].y).toLocaleString('en').replace(',', ' ')} m${SEA ? ' deep' : ''}` : 'Hörnlihütte · 3 260 m', 'Down safe', `Up and back in ${fmtTime(ms)} (summit after ${fmtTime(S.summitMs)}). Falls: ${S.falls}. Anchors placed: ${S.anchorsUsed}. ${SEA ? 'Sonar pings: ' + (S.pings || 0) : `Back before dark: ${S.nightSeen || S.nights ? 'no' : 'yes'}`}${S.nights ? `, after ${S.nights} night${S.nights > 1 ? 's' : ''} in a hut` : ''}.`, 'Keep exploring');
+      S.done = true; const ms = S.playMs, logged = logDone();
+      showCard(OFF ? `${POI[1].name} · ${Math.round(SEA ? -POI[1].y : POI[1].y).toLocaleString('en').replace(',', ' ')} m${SEA ? ' deep' : ''}` : 'Hörnlihütte · 3 260 m', 'Down safe', `Up and back in ${fmtTime(ms)} (summit after ${fmtTime(S.summitMs)}). Falls: ${S.falls}. Rescues: ${S.rescues}. Anchors placed: ${S.anchorsUsed}. ${SEA ? 'Sonar pings: ' + (S.pings || 0) : `Back before dark: ${S.nightSeen || S.nights ? 'no' : 'yes'}`}${S.nights ? `, after ${S.nights} night${S.nights > 1 ? 's' : ''} in a hut` : ''}.\n${logged}`, 'Keep exploring');
     }
   }
 }
@@ -2475,7 +2596,7 @@ function updateSky(dt) {
     const mc = U.uMoonCol.value;
     sunLight.position.copy(S.pos).addScaledVector(U.uLight.value, 50); sunLight.target.position.copy(S.pos);
     sunLight.color.setRGB(U.uSunCol.value.x + mc.x, U.uSunCol.value.y + mc.y, U.uSunCol.value.z + mc.z); sunLight.intensity = vis * 0.9;
-    hemi.intensity = SEA ? 0.04 : AIRLESS ? 0.05 + 0.25 * sstep(-0.01, 0.2, u) : 0.25 + 1.3 * day * (1 - 0.5 * st) + 0.3 * U.uMoon.value.w;          // the Moon: no sky light, only what bounces off the ground
+    hemi.intensity = SEA ? 0.04 : AIRLESS ? 0.05 + 0.25 * sstep(-0.01, 0.2, u) : 0.25 + 1.9 * day * (1 - 0.5 * st) + 0.3 * U.uMoon.value.w;          // the Moon: no sky light, only what bounces off the ground
   }
   if (AIRLESS || SEA) wind.set(SEA ? 0.025 : 0); else wind.set(0.03 + 0.10 * (OFF ? 0.5 : sstep(2500, 4400, camera.position.y)) + 0.45 * Math.max(0, W.wind - 0.2) + 0.5 * S.gust);
 }
@@ -2913,7 +3034,7 @@ function trackRecord() {
 }
 function toggleTrack() {
   if (S.mode === 'title' || !track.mesh) return;
-  track.show = !track.show; track.mesh.visible = track.show;
+  track.show = !track.show; track.mesh.visible = track.show; if (ghost.line) ghost.line.visible = track.show;
   $('bTrack').classList.toggle('active', track.show); $('gpsTrack').classList.toggle('active', track.show);
   toast(track.show ? `Your track: ${fmtDist(track.len)} so far` : 'Track hidden', 1800);
 }
@@ -3075,7 +3196,7 @@ function updateHUD() {
   $('stance').textContent = S.mode !== 'play' ? '' : S.verg && !S.tools ? 'verglas' : S.stance ? 'good stance' : S.risk > 0.07 ? 'slip risk!' : S.risk > 0.022 ? 'slip risk' : S.surf === 'loose' ? 'loose rock' : S.surf === 'slab' ? 'smooth slab' : S.surf === 'crack' ? 'crack line' : S.grip > 0.45 && S.moveKind === 'climb' ? 'good holds' : ''; $('toolsTag').textContent = S.tools ? 'axe out' : '';
   $('slope').textContent = `${Math.round(S.slopeDeg)}°`;
   $('stam').style.transform = `scaleX(${S.stamina / CFG.staminaMax})`; $('stamBox').classList.toggle('low', S.stamina < 25);
-  $('stamCap').style.width = `${S.real ? S.fatigue : 0}%`;
+  $('stamCap').style.width = `${Math.min(80, S.real ? S.fatigue + S.hurt : 0)}%`;
   $('hp').style.transform = `scaleX(${S.health / CFG.healthMax})`;
   $('anch').textContent = S.anchorsLeft; $('roped').textContent = roped() ? 'roped' : 'unroped'; $('roped').classList.toggle('yes', !!roped());
   {
@@ -3249,7 +3370,7 @@ function saveGame() {
   const d = {
     v: 1, at: Date.now(), pos: [r1(S.pos.x), r1(S.pos.z)], alt: Math.round(S.pos.y), yaw: r1(S.yaw), pitch: r1(S.pitch), hour: S.hour,
     wx: S.wx, wxTimer: Math.round(S.wxTimer), wxQ: S.wxQ, snowAdd: S.snowAdd, verglas: S.verglas,
-    stamina: r1(S.stamina), health: r1(S.health), fatigue: r1(S.fatigue), real: S.real, anchorsLeft: S.anchorsLeft, anchors: anchors.map(v3), respawn: v3(S.respawn), safe: v3(S.safe),
+    stamina: r1(S.stamina), health: r1(S.health), fatigue: r1(S.fatigue), hurt: S.hurt, rescues: S.rescues, real: S.real, anchorsLeft: S.anchorsLeft, anchors: anchors.map(v3), respawn: v3(S.respawn), safe: v3(S.safe),
     summited: S.summited, done: S.done, falls: S.falls, anchorsUsed: S.anchorsUsed, anchorsBack: S.anchorsBack, nights: S.nights, nightSeen: S.nightSeen, summitMs: S.summitMs, playMs: Math.round(S.playMs),
     tools: S.tools, upright: S.upright, lamp: S.lamp, moon: Math.round(S.moonT * 1000) / 1000, fp: S.fp, day: S.day, yeti: yeti.placed ? [r1(yeti.pos.x), r1(yeti.pos.z), Math.round(yeti.cool)] : null,
     track: { show: track.show, len: Math.round(track.len), pts },
@@ -3266,7 +3387,7 @@ function restoreGame(d) {
   S.hour = isFinite(d.hour) ? d.hour : 7.1; S.wx = WX[d.wx] ? d.wx : 'clear'; for (const k in S.w) S.w[k] = WX[S.wx][k];
   S.wxTimer = +d.wxTimer || 120; S.wxQ = Array.isArray(d.wxQ) ? d.wxQ.filter((q) => q && WX[q.k] && q.d > 0) : []; wxFill();
   S.snowAdd = clamp(+d.snowAdd || 0, 0, 1); S.verglas = clamp(+d.verglas || 0, 0, 1);
-  S.fatigue = clamp(+d.fatigue || 0, 0, 65); S.health = clamp(+d.health || CFG.healthMax, 1, CFG.healthMax); S.stamina = clamp(+d.stamina || 0, 0, stMax());
+  S.fatigue = clamp(+d.fatigue || 0, 0, 65); S.hurt = clamp(+d.hurt || 0, 0, CFG.hurtMax); S.rescues = d.rescues | 0; S.health = clamp(+d.health || CFG.healthMax, 1, CFG.healthMax); S.stamina = clamp(+d.stamina || 0, 0, stMax());
   S.anchorsLeft = clamp(d.anchorsLeft | 0, 0, CFG.anchors);
   anchors.length = 0; for (const a of d.anchors || []) { const v = new THREE.Vector3(a[0], a[1], a[2]); v.t = -99; v.post = OFF && !!ROUTE && ROUTE.some((q) => Math.hypot(q.x - v.x, q.z - v.z) < 0.3); anchors.push(v); } syncAnchors();
   S.respawn.fromArray(d.respawn || [S.pos.x, S.pos.y, S.pos.z]); S.safe.fromArray(d.safe || d.respawn || [S.pos.x, S.pos.y, S.pos.z]);
@@ -3280,13 +3401,14 @@ function restoreGame(d) {
     for (let i = 0; i + 3 < q.length && P.length < TRACK_MAX - 8; i += 4) P.push({ x: q[i] / 10, y: q[i + 1] / 10, z: q[i + 2] / 10, brk: !!q[i + 3] });
     for (let i = 0; i < P.length; i++) trackWrite(i);
     const g = track.mesh.geometry; g.attributes.position.needsUpdate = true; g.index.needsUpdate = true; g.setDrawRange(0, P.length * 6);
-    track.len = +d.track.len || 0; track.show = !!d.track.show; track.mesh.visible = track.show; $('bTrack').classList.toggle('active', track.show); $('gpsTrack').classList.toggle('active', track.show);
+    track.len = +d.track.len || 0; track.show = !!d.track.show; track.mesh.visible = track.show; if (ghost.line) ghost.line.visible = track.show; $('bTrack').classList.toggle('active', track.show); $('gpsTrack').classList.toggle('active', track.show);
   }
   S.dayPrev.copy(S.pos); S.fatY = S.pos.y; S.stPrev = S.stamina; S.warnPick = S.t; S.atHut = POI.some((q) => q.hut && Math.hypot(q.x - S.pos.x, q.z - S.pos.z) < 30);
   updateSky(0); updateShadow(true);
 }
 function refreshTitleSave() {
   const d = readSave(), hh = d ? Math.floor(d.hour) : 0, mm = d ? Math.floor((d.hour - hh) * 60) : 0;
+  const ll = logLine(); $('logInfo').hidden = !ll; $('logInfo').textContent = ll;
   $('continue').hidden = !d; $('saveInfo').hidden = !d; $('start').classList.toggle('second', !!d); $('start').textContent = d ? 'New climb' : 'Start climbing';
   if (d) $('saveInfo').textContent = `Saved climb: day ${(d.day && d.day.n) || 1}, ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}, at ${(d.alt || 0).toLocaleString('en').replace(',', ' ')} m${d.summited ? ', summit done' : ''} · ${d.real ? 'real fatigue' : 'forgiving stamina'}`;
 }
@@ -3564,7 +3686,8 @@ function bindInput() {
 function startGame(saved) {
   wind.start();
   document.body.classList.add('playing');
-  S.mode = 'play'; S.started = true; S.paused = false; S.playMs = 0; S.summited = false; S.done = false; S.falls = 0; S.slips = 0; S.upright = false; $('bGait').classList.remove('active'); S.lamp = SEA; S.warnLamp = false; $('bLamp').classList.toggle('active', SEA); S.moonT = 0; S.anchorsUsed = 0; S.anchorsBack = 0; S.nights = 0; S.nightSeen = false; S.fatigue = 0; S.fatWarn = 100; S.spentOut = false;
+  if (!ghost.line) setGhost(readLog().ghost);
+  S.mode = 'play'; S.started = true; S.paused = false; S.playMs = 0; S.summited = false; S.done = false; S.falls = 0; S.slips = 0; S.rescues = 0; S.hurt = 0; S.toldAnchor = false; S.upright = false; $('bGait').classList.remove('active'); S.lamp = SEA; S.warnLamp = false; $('bLamp').classList.toggle('active', SEA); S.moonT = 0; S.anchorsUsed = 0; S.anchorsBack = 0; S.nights = 0; S.nightSeen = false; S.fatigue = 0; S.fatWarn = 100; S.spentOut = false;
   S.wxQ.length = 0; wxFill(); S.verglas = 0; S.buzz = 0; S.atHut = true; S.saveT = 0;
   S.fp = !PREF.third;
   if (saved) { restoreGame(saved); toast(AIRLESS ? `Climb resumed: day ${S.day.n}` : `Climb resumed: day ${S.day.n}, ${fmtHM(S.hour)}`, 4200); return; }
@@ -3605,6 +3728,16 @@ function frame(now) {
     fpsGap = false;
   }
 }
+// The eye adapts: exposure follows what the light meter in post.js reads, a third of the way and within a fifth either side (a snowfield still dazzles, a gully is still dim),
+// closing down quicker than it opens up. It does not open up at night: the dark is part of the climb. Nor where there is no air: a black sky fills
+// half the view by day and would be taken for darkness. Nor at all in the deep sea, which is lit by your lamp alone and tuned for it.
+// Without the meter (Low graphics) it stays put.
+const EXP_BASE = 0.85, EXP_REF = -1.6;          // the exposure as tuned by hand, and the brightness (log2) of an ordinary sunlit view, where the two agree
+function adaptEye(dt, lum) {
+  const want = lum == null || SEA ? 1 : clamp(Math.pow(2, (EXP_REF - lum) * 0.35), 0.85, AIRLESS ? 1 : lerp(1, 1.2, sstep(-0.05, 0.2, U.uSun.value.y)));
+  S.expo += (want - S.expo) * Math.min(1, dt * (want < S.expo ? 1.8 : 0.7));
+  renderer.toneMappingExposure = EXP_BASE * S.expo;
+}
 function tick(dt) {
   S.t += dt; U.uTime.value = S.t;
   if (S.mode === 'title' && !reduceMotion) S.orbit += dt * 0.035;
@@ -3636,6 +3769,7 @@ function tick(dt) {
   const uw = camera.position.y < waterLevelAt(camera.position.x, camera.position.z);
   if (uw !== S.under) { S.under = uw; $('under').classList.toggle('on', uw); }
   if (U.uOrtho.value && U.uOrthoOn.value < 1) U.uOrthoOn.value = Math.min(1, U.uOrthoOn.value + dt * 0.7);
+  adaptEye(dt, post && gfxTier() !== 'low' ? post.lum : null);
   if (post && gfxTier() !== 'low') { renderer.getDrawingBufferSize(_dbs); post.setSize(_dbs.x, _dbs.y); post.render(scene, camera, U.uSun.value, U.uSunCol.value, S.shaft || 0); }
   else { renderer.setRenderTarget(null); renderer.render(scene, camera); }
   const holdsNow = updateHolds(dt);
@@ -3775,7 +3909,7 @@ async function boot() {
     $('status').textContent = OFF ? `${Math.round(SIZE * SIZE / 1e6)} km² of ${WLD.body} · ${WLD.credits} · stars: Yale Bright Star Catalogue` : `${nTrees.toLocaleString('en')} trees · 64 km² of swissALTI3D terrain · aerial photo SWISSIMAGE © swisstopo · stars: Yale Bright Star Catalogue · paths © OpenStreetMap contributors · far relief: Mapzen/AWS terrain tiles`;
     $('start').disabled = false; $('continue').disabled = false; document.body.classList.add('ready');
     if (innerWidth < 900) $('keys').classList.remove('on');
-    window.__game = { sea: () => sea, wrecks: () => wrecks, seen, sonarPing, terrDebug: () => ({ terrWarm, terrState }), HOLD, updateHolds, PLANETS, planetsAt, planetLine, sats, meteors, spawnSat, spawnMeteor, slabAt, _rel, noiseA, hAt, hBase, hDraw, relAmt, relief, rock, localSlope, fauna, faunaManage, faunaSpot, pad, padStep, parseReport, padStatus, moon, moonName, updateMoon, U, toggleLamp, updateStars, starPts: () => starPts, boulderCell, boulderPush, toggleGait, post: () => post, scene, drone, gfxTier, applyGfx, huts, hutPush, S, U, POI, CFG, hAt, teleport, renderer, camera, startGame, route, keys, anchors, placeAnchor, step: updatePlayer, yeti, stepYeti: updateYeti, yetiPlace, lakes, waterLevelAt, setWeather, TP, tick, toggleTree, nearestTree, setStaminaMode, stMax, saveGame, readSave, restoreGame, setPause, PREF, applyPrefs, forecast, updateHazards, sfx, wind, track, SAVE_KEY, store, refreshTitleSave, newClimb, bivouac2: bivouac, treeGrid, jump, toggleTools, bivouac, toggleHelp, surfaceAt, localSlope, climber, fpRig, snowMat, toggleRappel, gps, track, toggleGPS, toggleTrack, gpsZoom, toggleView, trackRecord, printAt };
+    window.__game = { looseAt, riserAt, die, bivouac, readLog, ghost, sea: () => sea, wrecks: () => wrecks, seen, sonarPing, terrDebug: () => ({ terrWarm, terrState }), HOLD, updateHolds, PLANETS, planetsAt, planetLine, sats, meteors, spawnSat, spawnMeteor, slabAt, _rel, noiseA, hAt, hBase, hDraw, relAmt, relief, rock, localSlope, fauna, faunaManage, faunaSpot, pad, padStep, parseReport, padStatus, moon, moonName, updateMoon, U, toggleLamp, updateStars, starPts: () => starPts, boulderCell, boulderPush, toggleGait, post: () => post, scene, drone, gfxTier, applyGfx, huts, hutPush, S, U, POI, CFG, hAt, teleport, renderer, camera, startGame, route, keys, anchors, placeAnchor, step: updatePlayer, yeti, stepYeti: updateYeti, yetiPlace, lakes, waterLevelAt, setWeather, TP, tick, toggleTree, nearestTree, setStaminaMode, stMax, saveGame, readSave, restoreGame, setPause, PREF, applyPrefs, forecast, updateHazards, sfx, wind, track, SAVE_KEY, store, refreshTitleSave, newClimb, bivouac2: bivouac, treeGrid, jump, toggleTools, bivouac, toggleHelp, surfaceAt, localSlope, climber, fpRig, snowMat, toggleRappel, gps, track, toggleGPS, toggleTrack, gpsZoom, toggleView, trackRecord, printAt };
     requestAnimationFrame(frame);
   } catch (err) {
     console.error(err);

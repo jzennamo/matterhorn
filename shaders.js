@@ -3,8 +3,19 @@
 import { WORLD_GLSL } from './world.js';
 
 export const COMMON = WORLD_GLSL + /* glsl */ `
+const float SKY_FILL = 1.45;          // see skyFill()
+const float SNOW_STOP = 0.60;          // how far the eye stops down on snow in daylight (the ground and the snow lying on boulders share it)
 uniform vec3 uSun;      // unit vector towards the sun
 uniform vec3 uSunCol;   // linear radiance of direct sunlight
+// Open shade on a clear day is full of light: the whole sky's, and what the sunlit ground all round throws back into it. skyBase() overhead
+// alone left shade close to black beside sunlit ground. By day only: the night keeps its own darkness.
+// And it is paler than the zenith it is measured from: the horizon is nearly white and the ground's light is the sun's. (Left as the zenith's
+// own blue, snow in shade came out the blue of the sky itself.)
+#ifdef SEA
+vec3 skyFill(vec3 amb) { return amb; }          // no sky down here
+#else
+vec3 skyFill(vec3 amb) { return mix(amb, mix(amb, vec3(dot(amb, vec3(0.2126, 0.7152, 0.0722))), 0.5) * SKY_FILL, smoothstep(-0.05, 0.20, uSun.y)); }
+#endif
 uniform float uTime;
 uniform vec2 uFog;      // x: density at y=0, y: falloff per metre
 uniform float uStorm;   // 0 clear .. 1 whiteout
@@ -195,7 +206,7 @@ float rpl(vec2 p, float w) {
   vec2 i = floor(p), f = smoothstep(0.5 - w, 0.5 + w, fract(p));
   return mix(mix(rh21(i), rh21(i + vec2(1.0, 0.0)), f.x), mix(rh21(i + vec2(0.0, 1.0)), rh21(i + vec2(1.0, 1.0)), f.x), f.y);
 }
-float gRelFr = 0.0, gRelE = 0.0;          // also set by relief(): where in its bed the point lies (the riser runs from 0.5 - e to 0.5 + e)
+float gRelFr = 0.0, gRelE = 0.0, gRelH = 0.0;          // also set by relief(): where in its bed the point lies (the riser runs from 0.5 - e to 0.5 + e), and how high the bed's step rises (m, at full relief: riserAt() in main.js)
 float gRelJoint = 0.0, gRelGroove = 0.0;          // near a joint between two big blocks (a crack line, a metre or so wide), and in the groove itself
 float gRelOcc = 0.0, gRelLip = 0.0, gRelFine = 0.0;          // set by relief(): the shaded corner at the foot of a step, its worn top edge, and the fine part of the shape
 // Where the rock is a smooth slab: beds fused, few ledges, few holds. Patches some tens of metres across.
@@ -214,13 +225,13 @@ float relief(vec2 xz, float h, float ts, float slab, float fine) {
                  smoothstep(0.50, 0.62, rvn(vec2(pb.x * 0.37, rh21(vec2(floor(pb.y), 11.0)) * 40.0)))) * (1.0 - 0.75 * slab);
   vec2 jj = (1.0 - smoothstep(vec2(0.3), vec2(0.7), jd)) * jw, jg = (1.0 - smoothstep(vec2(0.0), vec2(0.40), jd)) * jw;
   gRelJoint = max(jj.x, jj.y); gRelGroove = max(jg.x, jg.y);
-  float hw = h + (rvn(vec2(h / 5.3, 3.3)) - 0.5) * 1.3;                                 // beds of uneven thickness
-  float u = (hw + xz.x * 0.11 - xz.y * 0.07 + (rvn(xz / 13.0 + 17.0) - 0.5) * 3.4 + (rvn(xz / 3.9 + 29.0) - 0.5) * 0.8) / 1.7 + blk * 1.37;      // gently dipping, rolling beds, offset from block to block
+  float hw = h + (rvn(vec2(h / 5.3, 3.3)) - 0.5) * 2.0 + (rvn(vec2(h / 19.0, 8.7)) - 0.5) * 3.0;      // beds of uneven thickness
+  float u = (hw + xz.x * 0.30 - xz.y * 0.19 + (rvn(xz / 13.0 + 17.0) - 0.5) * 3.4 + (rvn(xz / 3.9 + 29.0) - 0.5) * 0.8) / 1.7 + blk * 1.37;      // rolling beds dipping about 20° (so ledges cut across a face instead of following its contours), offset from block to block
   float k = floor(u), f = u - k;
-  float s = (0.65 + 0.45 * rh21(vec2(k, 7.0))) * (0.3 + 0.7 * smoothstep(0.24, 0.50, rvn(vec2(q.x / 4.5 + k * 3.1, k * 1.7))));      // how square this bed's step is: ledges come and go along their length
+  float s = (0.65 + 0.45 * rh21(vec2(k, 7.0))) * (0.06 + 0.94 * smoothstep(0.27, 0.53, rvn(vec2(q.x / 4.5 + k * 3.1, k * 1.7))));      // how square this bed's step is: ledges come and go along their length, and die out altogether in places
   s *= 1.0 - 0.7 * slab;
   float e = min(max(0.09 + 0.08 * rh21(vec2(k, 23.0)), 0.06 * ts), 0.45);      // and how steep its riser (never thinner than a hand's breadth)
-  gRelFr = f; gRelE = e;
+  gRelFr = f; gRelE = e; gRelH = 1.7 * (s * (1.0 - 2.0 * e) + 2.0 * e);
   float st = smoothstep(0.5 - e, 0.5 + e, f);
   float d = (st - f) * s * 1.7 + (blk - 0.5) * 0.4 - gRelGroove * 0.20;
   gRelOcc = s * smoothstep(0.5 - e - 0.20, 0.5 - e, f) * (1.0 - smoothstep(0.5 - e, 0.5 + e * 0.4, f));
@@ -891,7 +902,7 @@ void main() {
   V /= dist;
   float back = pow(max(dot(V, uSun), 0.0), 3.0) * vInfo.x;
   vec3 sun = uSunCol * (0.30 + 0.45 * max(uSun.y, 0.0) + 0.7 * back) * shd * (0.50 + 0.50 * vInfo.x);      // the roots stand in each other's shade
-  vec3 amb = skyBase(vec3(0.0, 1.0, 0.0)) * (0.25 + 0.75 * vInfo.x);
+  vec3 amb = skyFill(skyBase(vec3(0.0, 1.0, 0.0)) * (0.25 + 0.75 * vInfo.x));
   vec3 col = alb * (sun + amb + nightLight(vW, vec3(0.0), shd));
   col = applyFog(col, cameraPosition, V, dist);
   gl_FragColor = vec4(col, 1.0);
@@ -979,7 +990,7 @@ void main() {
   V /= dist;
   float back = pow(max(dot(V, uSun), 0.0), 3.0);
   vec3 sun = uSunCol * (0.34 + 0.5 * max(uSun.y, 0.0) + 0.5 * back) * shd;
-  vec3 amb = skyBase(vec3(0.0, 1.0, 0.0)) * 0.75;
+  vec3 amb = skyFill(skyBase(vec3(0.0, 1.0, 0.0)) * 0.75);
   vec3 col = vCol.rgb * (sun + amb + nightLight(vW, vec3(0.0), shd)) * vCol.a;
   col = applyFog(col, cameraPosition, V, dist);
   gl_FragColor = vec4(col, 1.0);

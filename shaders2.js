@@ -154,9 +154,13 @@ void main() {
   // ---- real relief: bedding ledges and jointed blocks. Near the climber the fine mesh carries them as geometry;
   // the same function gives the normal here, so they are lit as steps from much further away.
   vec3 N0 = N;
-  float relA = texture2D(uRelief, uv).r, relF = relA * (1.0 - smoothstep(260.0, 720.0, dist)), relOcc = 0.0, relLip = 0.0;
+  float relA = texture2D(uRelief, uv).r, relF = relA * (1.0 - smoothstep(140.0, 420.0, dist)), relOcc = 0.0, relLip = 0.0, relTall = 0.0;
   // reading the rock: rusty, shattered rock is loose; pale, clean slab has few holds; the dark lines between blocks are cracks to follow
-  float looseQ = smoothstep(0.59, 0.63, texture2D(uNoise, p.xz / 41.0).a), slabV = 0.0, jointV = 0.0;
+  // Loose rock lies in beds: bands of rotten strata dipping with the rest, a few metres thick and some tens long, more of them in some
+  // parts of a face than others. (Looked up by map position alone, each patch smeared into a tall curtain on a wall and the 41 m tile showed.)
+  // looseAt() in main.js reads the same two values: holds break where the rock looks rotten.
+  vec2 lq = vec2(p.x * 0.535 + p.z * 0.845, vH + p.x * 0.30 - p.z * 0.19);          // along the strike of the beds; across them
+  float looseQ = smoothstep(0.575, 0.655, texture2D(uNoise, lq / vec2(110.0, 64.0)).a + (texture2D(uNoise, lq / vec2(900.0, 380.0) + 0.23).r - 0.5) * 0.12), slabV = 0.0, jointV = 0.0;
 #if !defined(T_FAR) && !defined(T_NOREL)
   if (relF > 0.004) {
     vec2 gb = -N.xz / max(N.y, 0.12);
@@ -165,8 +169,11 @@ void main() {
     float rx = relief(p.xz + vec2(re, 0.0), vH + re * gb.x, ts, sb, fine), fx = gRelFine;
     float rz = relief(p.xz + vec2(0.0, re), vH + re * gb.y, ts, sb, fine), fz = gRelFine;
     float r0 = relief(p.xz, vH, ts, sb, fine), f0 = gRelFine;
-    relOcc = gRelOcc * relF; relLip = gRelLip * relF;
-    jointV = smoothstep(0.30, 0.85, gRelGroove) * relF * (1.0 - smoothstep(70.0, 260.0, dist)); slabV = sb * relF * (1.0 - looseQ) * (1.0 - gRelJoint);
+    float relD = relF * (1.0 - smoothstep(45.0, 200.0, dist));          // the step shading carries to a far face; its hairlines, a pixel wide out there, only scribble on it
+    // a step you must heave or jump for says so before you reach it: a deeper shade at its foot, a brighter lip, a darker face
+    relTall = smoothstep(1.15, 1.65, gRelH * relA) * relF * (1.0 - smoothstep(22.0, 90.0, dist));
+    relOcc = min(gRelOcc * relD * (1.0 + 1.2 * relTall), 1.7); relLip = gRelLip * relD * (1.0 + 1.5 * relTall);
+    jointV = smoothstep(0.30, 0.85, gRelGroove) * relF * (1.0 - smoothstep(45.0, 170.0, dist)); slabV = sb * relF * (1.0 - looseQ) * (1.0 - gRelJoint);
     vec2 gr = gb + vec2(rx + fx - r0 - f0, rz + fz - r0 - f0) / re * relF;
     N = normalize(vec3(-gr.x, 1.0, -gr.y));
   }
@@ -202,9 +209,12 @@ void main() {
   // ---- rock relief: fractures plus bedding ledges that step up the faces
   vec3 dgR = g2 * (0.55 + 0.3 * midF) + g3 * 1.2 * midF + g4 * 1.0 * nearF;
   float lf = (1.0 - smoothstep(200.0, 1100.0, dist)) * (1.0 - relF);          // painted ledges only where there are no real ones
-  float st = fract(h / 12.0 + n1.r * 2.0 + n2.r * 0.5);
-  float ledge = (smoothstep(0.0, 0.10, st) - smoothstep(0.10, 0.24, st)) * lf;
-  float under = (smoothstep(0.22, 0.28, st) - smoothstep(0.28, 0.44, st)) * lf;
+  // (dipping with the built beds, not level: bands of pure height trace the contour lines and a face reads as a map. And a ledge runs
+  // some tens of metres, then pinches out)
+  float st = fract((h + p.x * 0.30 - p.z * 0.19) / 12.0 + n1.r * 2.0 + n2.r * 0.5);
+  float lrun = lf * smoothstep(0.36, 0.60, texture2D(uNoise, pr.xz / 140.0 + 0.19).a);
+  float ledge = (smoothstep(0.0, 0.10, st) - smoothstep(0.10, 0.24, st)) * lrun;
+  float under = (smoothstep(0.22, 0.28, st) - smoothstep(0.28, 0.44, st)) * lrun;
   float steep = smoothstep(0.15, 0.32, slope);
   vec3 Nr = normalize(N0 + dgR * 2.4 + vec3(0.0, (ledge * 0.9 - under * 0.6) * steep, 0.0));
 
@@ -216,9 +226,10 @@ void main() {
   float relN = relF * (1.0 - smoothstep(22.0, 130.0, dist));          // step by step cover only close by: from across the valley a face is one colour, not a barcode
   float ledgeS = relN * 0.34 * smoothstep(60.0, 420.0, h + (n1.r - 0.5) * 240.0 - snowLine);          // well above the snow line the ledges hold snow too
   float slopeS = mix(mix(slope, 1.0 - Nr.y, 0.6 * steep), slopeR, ledgeS) + (n3.r - 0.5) * 0.14 * relN;     // snow settles on ledges, slides off steps
-  float sSl = 1.0 - smoothstep(sMax - 0.02, sMax + 0.10, slopeS + (n2.r - 0.5) * 0.20);
+  float sSl = 1.0 - smoothstep(sMax - 0.02, sMax + 0.10, slopeS + (n2.r - 0.5) * 0.20 + (s3.a - 0.5) * 0.07);      // (the last term frays the line where a slope gets too steep to hold snow)
   // snow lies in patches with a clean edge, in the same places the grass shader buries its blades; from far off the edge softens to a haze of patches
-  float snowM = snowField(sAlt, p.xz), snowE = clamp(0.03 + dist * 0.0011, 0.03, 0.5);
+  // a patch's edge is frayed, not drawn with a compass: tongues and outliers a pace or two across, and smaller
+  float snowM = snowField(sAlt, p.xz) + ((s3.r - 0.5) * 0.07 + (s4.a - 0.5) * 0.05) * (1.0 - smoothstep(60.0, 260.0, dist)), snowE = clamp(0.045 + dist * 0.0011, 0.045, 0.5);
   float snowP = smoothstep(0.5 - snowE, 0.5 + snowE, snowM);
   float snow = snowP * sSl * (1.0 - water);
   float dustG = smoothstep(-600.0, -100.0, h + (n1.r - 0.5) * 240.0 - snowLine) * smoothstep(0.02, 0.25, uSnowAdd) * (1.0 - snowP) * sSl * (1.0 - water);      // new snow dusts the ground before it lies
@@ -358,7 +369,7 @@ void main() {
     float edge = min(min(ouv.x, ouv.y), min(1.0 - ouv.x, 1.0 - ouv.y));
     alb = mix(alb, pa, uOrthoOn * (1.0 - psnow) * (1.0 - water) * smoothstep(0.0, 0.035, edge));
   }
-  alb *= 1.0 - (0.10 * relF + 0.16 * relN) * smoothstep(0.06, 0.34, slopeR - slope) + 0.10 * relN * smoothstep(0.06, 0.30, slope - slopeR);      // riser faces are darker, broken rock; ledges carry pale dust
+  alb *= 1.0 - (0.10 * relF + 0.16 * relN + 0.22 * relTall) * smoothstep(0.06, 0.34, slopeR - slope) + 0.10 * relN * smoothstep(0.06, 0.30, slope - slopeR);      // riser faces are darker, broken rock; ledges carry pale dust
   slabV *= (1.0 - snow) * (1.0 - grass); jointV *= (1.0 - snow) * (1.0 - grass);
 #ifdef OFFW
 #ifdef AIRLESS
@@ -424,7 +435,10 @@ void main() {
   snowC *= mix(vec3(1.0), vec3(0.74, 0.80, 0.90), sastF * (1.0 - smoothstep(0.28, 0.60, sg.r)));          // the troughs lie in blue shade
   snowC = mix(snowC, vec3(0.66, 0.76, 0.88), (1.0 - smoothstep(0.50, 0.64, snowM)) * 0.5 * (1.0 - smoothstep(80.0, 300.0, dist)));      // thin and wet at the edge of a patch
   snowC = mix(snowC, vec3(0.66, 0.80, 0.92), smoothstep(0.125, 0.16, slope) * 0.42);       // steep snow is hard and blue: crampon ground
-  alb = mix(alb, snowC, max(snow, dustG * (0.22 + 0.5 * smoothstep(0.3, 0.7, vn(p.xz * 2.7 + 51.0)) * (1.0 - 0.6 * grass))));
+  snowC *= 1.0 - 0.07 * smoothstep(0.35, 0.75, n1.r) - 0.05 * (s3.r - 0.5);                // old, wind-packed snow is a shade greyer than fresh drift: in fields some hundreds of metres across, and from drift to drift
+  snowC *= mix(vec3(0.84, 0.91, 1.0), vec3(1.0), smoothstep(0.25, 0.85, ao));              // a hollow sees more sky than sun: bluer
+  float snowA = snow * mix(1.0, 0.66 + 0.34 * smoothstep(0.50, 0.68, snowM), 1.0 - smoothstep(60.0, 260.0, dist));          // thin at its edge: the ground shows through
+  alb = mix(alb, snowC, max(snowA, dustG * (0.22 + 0.5 * smoothstep(0.3, 0.7, vn(p.xz * 2.7 + 51.0)) * (1.0 - 0.6 * grass))));
   // ---- footprints: the climber's last steps pressed into the snow (boot soles, left and right), and the yeti's
   vec3 dgFp = vec3(0.0);
   float fpOcc = 0.0, fpShade = 0.0;
@@ -466,19 +480,25 @@ void main() {
   vec3 dgS = vec3(s3.g - 0.5, 0.0, s3.b - 0.5) * 0.9 + vec3(s4.g - 0.5, 0.0, s4.b - 0.5) * 0.7 * nearF;
   float rb = rock * (1.0 - snow);
   vec3 Ns = normalize(mix(N, N0, snow * 0.85));
-  vec3 dgDr = vec3(s3.g - 0.5, 0.0, s3.b - 0.5) * 0.55 * snow * (1.0 - smoothstep(120.0, 500.0, dist));          // drifts and hollows a few metres across          // snow drapes the steps it covers
+  vec4 sd = texture2D(uNoise, p.xz / 73.0 + 0.19);
+  vec3 dgDr = (vec3(s3.g - 0.5, 0.0, s3.b - 0.5) * 0.85 * (1.0 - smoothstep(120.0, 500.0, dist)) + vec3(sd.g - 0.5, 0.0, sd.b - 0.5) * 1.1 * (1.0 - smoothstep(600.0, 1800.0, dist))) * snow;          // drifts and hollows a few metres across, and wind-laid waves some tens of metres long: what gives a snowfield its shape          // snow drapes the steps it covers
   vec3 Nd = normalize(Ns + mix(dgS * mix(0.9, 0.55, grass) * (1.0 - 0.75 * snow), (dgR + dgM) * 1.7 * (1.0 - 0.62 * slabV), rb) + dgM * 0.6 * (1.0 - rb) * (1.0 - grass) * (1.0 - snow) + vec3(0.0, (ledge * 0.9 - under * 0.6) * steep * rock * (1.0 - snow), 0.0) + dgSn * snow * 1.5 + dgDr + dgFp);
   float cav = mix(1.0, 0.70 + 0.30 * (1.0 - crack), rock * (1.0 - snow)) * (1.0 - 0.5 * relOcc * (1.0 - 0.8 * snow)) * (1.0 - 0.45 * jointV) * (1.0 - 0.30 * fpOcc);       // crevices and the corners under steps hold less light
 
   // ---- lighting
-  float wrap = 0.22 * snow;
+  float wrap = 0.12 * snow;
   float dif = clamp((dot(Nd, uSun) + wrap) / (1.0 + wrap), 0.0, 1.0);
+  dif = mix(dif, pow(dif, 1.6), snow);          // snow sits high on the tone curve, where half the light is barely a shade darker: its shading is pressed harder, as a relief map's is, or every snowfield is one flat sheet
   vec3 zen = skyBase(vec3(0.0, 1.0, 0.0));
   vec3 side = skyBase(normalize(vec3(Nd.x, 0.12, Nd.z)));
   float aoc = mix(0.30, 1.0, ao * ao) * cav;
-  vec3 amb = (zen * (0.55 + 0.45 * Nd.y) + side * 0.38) * aoc;
+  vec3 amb = skyFill((zen * (0.55 + 0.45 * Nd.y) + side * 0.38) * aoc);
   vec3 bounce = uSunCol * 0.045 * ao * smoothstep(-0.02, 0.2, uSun.y) * (1.0 - 0.5 * Nd.y);
-  vec3 col = alb * (uSunCol * dif * shd * mix(1.0, 0.70, snow) + amb + bounce + nightLight(p, Nd, shd));          // the eye stops down on snow: without that it is one white sheet
+  // The eye stops down on snow in daylight: without that it is one white sheet. All of the daylight on it is stopped down, the sky's as well
+  // as the sun's: taken off the sun alone, a slope facing the sun and one turned from it came out nearly the same white, and shade on snow
+  // stayed pale. At night the eye opens again, so the moon and the lamp are left as they are.
+  float stop = mix(1.0, SNOW_STOP, snow * smoothstep(-0.05, 0.22, uSun.y));
+  vec3 col = alb * ((uSunCol * dif * shd + amb + bounce) * stop + nightLight(p, Nd, shd));
   vec3 Hh = normalize(uSun - V);
   float sp = pow(max(dot(Nd, Hh), 0.0), mix(22.0, 70.0, ice));
   col += uSunCol * sp * shd * snow * (0.10 + 0.25 * ice);
@@ -584,7 +604,7 @@ void main() {
   float shd = texture2D(uShadow, vUv).r * cloudShadow(vW);
   float dif = clamp(dot(N, uSun) * 0.65 + 0.35, 0.0, 1.0);
   float back = fol ? pow(max(dot(V, uSun), 0.0), 4.0) * vT.y * 0.6 : 0.0;   // light through the needles
-  vec3 amb = skyBase(vec3(0.0, 1.0, 0.0)) * (0.45 + 0.4 * N.y) * mix(0.55, 1.0, vT.y);
+  vec3 amb = skyFill(skyBase(vec3(0.0, 1.0, 0.0)) * (0.45 + 0.4 * N.y) * mix(0.55, 1.0, vT.y));
   vec3 col = alb * (uSunCol * (dif + back) * shd + amb + nightLight(vW, N, shd));
   col = applyFog(col, cameraPosition, V, dist);
   gl_FragColor = vec4(col, 1.0);
@@ -643,7 +663,7 @@ vec3 mirror(vec3 ro, vec3 rd) {
   alb = mix(alb, max(mix(vec3(pl), ph, 1.55), 0.0) * 0.50, uOrthoOn * (1.0 - smoothstep(0.40, 0.58, pl)));
   alb = mix(alb, vec3(0.82, 0.85, 0.91), snow);
   float shd = texture2D(uShadow, (q.xz / uCell + 0.5) / 2049.0).r;
-  vec3 col = alb * (uSunCol * max(dot(N, uSun), 0.0) * shd + skyBase(vec3(0.0, 1.0, 0.0)) * (0.35 + 0.65 * nt.z) + uMoonCol * max(dot(N, uMoon.xyz), 0.0) * shd);
+  vec3 col = alb * (uSunCol * max(dot(N, uSun), 0.0) * shd + skyFill(skyBase(vec3(0.0, 1.0, 0.0)) * (0.35 + 0.65 * nt.z)) + uMoonCol * max(dot(N, uMoon.xyz), 0.0) * shd);
   return applyFog(col, ro, rd, t);
 }
 void main() {
@@ -794,7 +814,7 @@ void main() {
   float dif = clamp((dot(N, uSun) + wrap) / (1.0 + wrap), 0.0, 1.0);
   vec3 zen = skyBase(vec3(0.0, 1.0, 0.0));
   vec3 side = skyBase(normalize(vec3(N.x, 0.12, N.z)));
-  vec3 amb = (zen * (0.55 + 0.45 * N.y) + side * 0.38) * mix(0.40, 1.0, ao * ao);
+  vec3 amb = skyFill((zen * (0.55 + 0.45 * N.y) + side * 0.38) * mix(0.40, 1.0, ao * ao));
   vec3 bounce = uSunCol * 0.045 * ao * smoothstep(-0.02, 0.2, uSun.y) * (1.0 - 0.5 * N.y);
   float shd = mix(1.0, smoothstep(0.25, 0.85, ao), 0.55 * (1.0 - smoothstep(0.15, 0.6, uSun.y)));   // deep valleys stay dim under a low sun
 #ifdef IO
@@ -919,8 +939,8 @@ void main() {
   alb = mix(alb, vec3(0.82, 0.85, 0.91), sn);
   float shd = texture2D(uShadow, vUv).r * cloudShadow(vW);
   float foot = mix(mix(0.50, 1.0, smoothstep(-0.02, 0.24, up)), 1.0, bank);
-  vec3 amb = (skyBase(vec3(0.0, 1.0, 0.0)) * (0.55 + 0.45 * N.y) + skyBase(normalize(vec3(N.x, 0.12, N.z))) * 0.35) * foot;
-  vec3 col = alb * (uSunCol * max(dot(N, uSun), 0.0) * shd * mix(1.0, 0.70, sn) + amb + nightLight(vW, N, shd));
+  vec3 amb = skyFill((skyBase(vec3(0.0, 1.0, 0.0)) * (0.55 + 0.45 * N.y) + skyBase(normalize(vec3(N.x, 0.12, N.z))) * 0.35) * foot);
+  vec3 col = alb * ((uSunCol * max(dot(N, uSun), 0.0) * shd + amb) * mix(1.0, SNOW_STOP, sn * smoothstep(-0.05, 0.22, uSun.y)) + nightLight(vW, N, shd));
   col = applyFog(col, cameraPosition, V, dist);
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
@@ -988,12 +1008,13 @@ export const PROP_VS = /* glsl */ `
 attribute vec3 color;
 attribute float aGlow;      // 1: window pane, 2: roof (holds snow)
 attribute vec3 aLocal;      // position from the building's own origin, world-aligned: small numbers for grain and facets
+attribute vec2 aEave;       // the building's eaves: height of their edge above its floor, and their overhang (0, 0: none)
 uniform float uCell;
 varying vec3 vW, vC, vL;
-varying vec2 vUv;
+varying vec2 vUv, vEave;
 varying float vGlow;
 void main() {
-  vW = position; vL = aLocal; vC = color; vGlow = aGlow;
+  vW = position; vL = aLocal; vC = color; vGlow = aGlow; vEave = aEave;
   vUv = (position.xz / uCell + 0.5) / 2049.0;
   gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
 }
@@ -1002,7 +1023,7 @@ export const PROP_FS = COMMON + /* glsl */ `
 uniform sampler2D uShadow;
 uniform float uSnowAdd;
 varying vec3 vW, vC, vL;
-varying vec2 vUv;
+varying vec2 vUv, vEave;
 varying float vGlow;
 void main() {
   vec3 V = vW - cameraPosition;
@@ -1014,7 +1035,23 @@ void main() {
   vec4 nf = texture2D(uNoise, vec2(vL.x + vL.z, vL.y) * 1.7);
   float pane = step(0.5, vGlow) * step(vGlow, 1.5), roof = step(1.5, vGlow);
   vec3 alb = vC * (0.80 + 0.25 * n.r + 0.20 * nf.a);
-  alb *= 1.0 - 0.22 * step(0.80, fract(vL.y * mix(2.6, 0.0, max(pane, roof)))) * (1.0 - abs(N.y));      // courses of stone and board
+  float wall = (1.0 - max(pane, roof)) * (1.0 - smoothstep(0.25, 0.5, abs(N.y)));
+  float course = fract(vL.y * mix(2.6, 0.0, max(pane, roof)));
+  alb *= 1.0 - 0.22 * step(0.80, course) * (1.0 - abs(N.y));      // courses of stone and board
+#ifndef OFFW
+  // what the courses are made of, read off the paint: brown is board (grain along it, each board its own tone, grey where the weather gets at it),
+  // the rest is stone or render (upright joints, staggered course by course). A slate roof lies in rows.
+  float along = dot(vL.xz, vec2(-N.z, N.x)), row = floor(vL.y * 2.6), nearP = 1.0 - smoothstep(25.0, 110.0, dist);
+  float wood = wall * smoothstep(1.15, 1.45, vC.r / max(vC.b, 0.01));
+  float grain = texture2D(uNoise, vec2(along * 0.11 + row * 0.37, vL.y * 5.0)).r;
+  alb *= mix(1.0, (0.78 + 0.5 * grain) * (0.90 + 0.22 * fract(sin(row * 12.9898 + floor(along * 0.31 + row * 0.5) * 78.233) * 43758.5453)), wood * nearP);
+  alb = mix(alb, vec3(dot(alb, vec3(0.33))) * 1.25, wood * 0.30 * smoothstep(0.35, 0.75, n.a));
+  float stoneW = wall * (1.0 - wood) * (1.0 - smoothstep(0.30, 0.50, dot(vC, vec3(0.33))));          // dressed stone shows its joints; white render does not
+  alb *= 1.0 - 0.16 * stoneW * nearP * step(0.93, fract(along * 1.15 + 0.5 * row)) * step(course, 0.80);
+  float slate = roof * nearP, sy = vL.y * 3.4, srow = floor(sy);          // a row of slates every 30 cm of height up the pitch
+  alb *= 1.0 - slate * (0.20 * step(0.84, fract(sy)) + 0.10 * step(0.90, fract(along * 1.9 + 0.5 * srow)) - 0.10 * (fract(sin(srow * 7.13) * 91.7) - 0.5));
+  alb *= 1.0 - 0.20 * wall * (1.0 - smoothstep(0.0, 0.7, vL.y));          // splashed and dirty at the foot
+#endif
 #ifdef OFFW
   float snowy = 0.0;
 #else
@@ -1023,8 +1060,17 @@ void main() {
   float sn = roof * snowy * smoothstep(0.25, 0.55, N.y + (n.a - 0.5) * 0.5 + snowy * 0.3);
   alb = mix(alb, vec3(0.82, 0.85, 0.91), sn);
   float shd = texture2D(uShadow, vUv).r * cloudShadow(vW);
-  vec3 amb = skyBase(vec3(0.0, 1.0, 0.0)) * (0.55 + 0.45 * N.y) + skyBase(normalize(vec3(N.x, 0.12, N.z))) * 0.40;
-  vec3 col = alb * (uSunCol * max(dot(N, uSun), 0.0) * shd + amb + nightLight(vW, N, shd));
+  // the eaves: their shadow falls down a sunlit wall as far as the sun's height throws it, and the wall under them is dim in any light
+  float occ = 1.0;
+  if (vEave.y > 0.0 && wall > 0.0) {
+    float under = vEave.x - vL.y, ndl = dot(N, uSun);
+    float reach = vEave.y * max(uSun.y, 0.0) / max(ndl, 0.06);
+    shd *= mix(1.0, smoothstep(reach - 0.05, reach + 0.07, under), wall * step(0.0, ndl) * step(-0.2, under));
+    occ = mix(1.0, 0.55 + 0.45 * smoothstep(-0.1, 1.3, under), wall * step(-0.3, under));
+  }
+  vec3 amb = skyFill((skyBase(vec3(0.0, 1.0, 0.0)) * (0.55 + 0.45 * N.y) + skyBase(normalize(vec3(N.x, 0.12, N.z))) * 0.40) * occ);
+  vec3 col = alb * ((uSunCol * max(dot(N, uSun), 0.0) * shd + amb) * mix(1.0, SNOW_STOP, sn * smoothstep(-0.05, 0.22, uSun.y)) + nightLight(vW, N, shd));
+  col += uSunCol * pow(max(dot(reflect(V, N), uSun), 0.0), 180.0) * shd * pane * 1.6;          // the sun in a window
   // panes mirror the sky by day and are lit from inside at night
   float night = 1.0 - smoothstep(-0.06, 0.10, uSun.y);
   col = mix(col, skyBase(reflect(V, N)) * 0.55, pane * 0.7);
