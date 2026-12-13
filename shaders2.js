@@ -488,7 +488,7 @@ void main() {
   vec3 zen = skyBase(vec3(0.0, 1.0, 0.0));
   vec3 side = skyBase(normalize(vec3(Nd.x, 0.12, Nd.z)));
   float aoc = mix(0.30, 1.0, ao * ao) * cav;
-  vec3 amb = (zen * (0.55 + 0.45 * Nd.y) + side * 0.38) * aoc;
+  vec3 amb = skyFill((zen * (0.55 + 0.45 * Nd.y) + side * 0.38) * aoc);
   vec3 bounce = uSunCol * 0.045 * ao * smoothstep(-0.02, 0.2, uSun.y) * (1.0 - 0.5 * Nd.y);
   // The eye stops down on snow in daylight: without that it is one white sheet. All of the daylight on it is stopped down, the sky's as well
   // as the sun's: taken off the sun alone, a slope facing the sun and one turned from it came out nearly the same white, and shade on snow
@@ -600,7 +600,7 @@ void main() {
   float shd = texture2D(uShadow, vUv).r * cloudShadow(vW);
   float dif = clamp(dot(N, uSun) * 0.65 + 0.35, 0.0, 1.0);
   float back = fol ? pow(max(dot(V, uSun), 0.0), 4.0) * vT.y * 0.6 : 0.0;   // light through the needles
-  vec3 amb = skyBase(vec3(0.0, 1.0, 0.0)) * (0.45 + 0.4 * N.y) * mix(0.55, 1.0, vT.y);
+  vec3 amb = skyFill(skyBase(vec3(0.0, 1.0, 0.0)) * (0.45 + 0.4 * N.y) * mix(0.55, 1.0, vT.y));
   vec3 col = alb * (uSunCol * (dif + back) * shd + amb + nightLight(vW, N, shd));
   col = applyFog(col, cameraPosition, V, dist);
   gl_FragColor = vec4(col, 1.0);
@@ -659,7 +659,7 @@ vec3 mirror(vec3 ro, vec3 rd) {
   alb = mix(alb, max(mix(vec3(pl), ph, 1.55), 0.0) * 0.50, uOrthoOn * (1.0 - smoothstep(0.40, 0.58, pl)));
   alb = mix(alb, vec3(0.82, 0.85, 0.91), snow);
   float shd = texture2D(uShadow, (q.xz / uCell + 0.5) / 2049.0).r;
-  vec3 col = alb * (uSunCol * max(dot(N, uSun), 0.0) * shd + skyBase(vec3(0.0, 1.0, 0.0)) * (0.35 + 0.65 * nt.z) + uMoonCol * max(dot(N, uMoon.xyz), 0.0) * shd);
+  vec3 col = alb * (uSunCol * max(dot(N, uSun), 0.0) * shd + skyFill(skyBase(vec3(0.0, 1.0, 0.0)) * (0.35 + 0.65 * nt.z)) + uMoonCol * max(dot(N, uMoon.xyz), 0.0) * shd);
   return applyFog(col, ro, rd, t);
 }
 void main() {
@@ -810,7 +810,7 @@ void main() {
   float dif = clamp((dot(N, uSun) + wrap) / (1.0 + wrap), 0.0, 1.0);
   vec3 zen = skyBase(vec3(0.0, 1.0, 0.0));
   vec3 side = skyBase(normalize(vec3(N.x, 0.12, N.z)));
-  vec3 amb = (zen * (0.55 + 0.45 * N.y) + side * 0.38) * mix(0.40, 1.0, ao * ao);
+  vec3 amb = skyFill((zen * (0.55 + 0.45 * N.y) + side * 0.38) * mix(0.40, 1.0, ao * ao));
   vec3 bounce = uSunCol * 0.045 * ao * smoothstep(-0.02, 0.2, uSun.y) * (1.0 - 0.5 * N.y);
   float shd = mix(1.0, smoothstep(0.25, 0.85, ao), 0.55 * (1.0 - smoothstep(0.15, 0.6, uSun.y)));   // deep valleys stay dim under a low sun
 #ifdef IO
@@ -935,7 +935,7 @@ void main() {
   alb = mix(alb, vec3(0.82, 0.85, 0.91), sn);
   float shd = texture2D(uShadow, vUv).r * cloudShadow(vW);
   float foot = mix(mix(0.50, 1.0, smoothstep(-0.02, 0.24, up)), 1.0, bank);
-  vec3 amb = (skyBase(vec3(0.0, 1.0, 0.0)) * (0.55 + 0.45 * N.y) + skyBase(normalize(vec3(N.x, 0.12, N.z))) * 0.35) * foot;
+  vec3 amb = skyFill((skyBase(vec3(0.0, 1.0, 0.0)) * (0.55 + 0.45 * N.y) + skyBase(normalize(vec3(N.x, 0.12, N.z))) * 0.35) * foot);
   vec3 col = alb * ((uSunCol * max(dot(N, uSun), 0.0) * shd + amb) * mix(1.0, SNOW_STOP, sn * smoothstep(-0.05, 0.22, uSun.y)) + nightLight(vW, N, shd));
   col = applyFog(col, cameraPosition, V, dist);
   gl_FragColor = vec4(col, 1.0);
@@ -1004,12 +1004,13 @@ export const PROP_VS = /* glsl */ `
 attribute vec3 color;
 attribute float aGlow;      // 1: window pane, 2: roof (holds snow)
 attribute vec3 aLocal;      // position from the building's own origin, world-aligned: small numbers for grain and facets
+attribute vec2 aEave;       // the building's eaves: height of their edge above its floor, and their overhang (0, 0: none)
 uniform float uCell;
 varying vec3 vW, vC, vL;
-varying vec2 vUv;
+varying vec2 vUv, vEave;
 varying float vGlow;
 void main() {
-  vW = position; vL = aLocal; vC = color; vGlow = aGlow;
+  vW = position; vL = aLocal; vC = color; vGlow = aGlow; vEave = aEave;
   vUv = (position.xz / uCell + 0.5) / 2049.0;
   gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
 }
@@ -1018,7 +1019,7 @@ export const PROP_FS = COMMON + /* glsl */ `
 uniform sampler2D uShadow;
 uniform float uSnowAdd;
 varying vec3 vW, vC, vL;
-varying vec2 vUv;
+varying vec2 vUv, vEave;
 varying float vGlow;
 void main() {
   vec3 V = vW - cameraPosition;
@@ -1030,7 +1031,23 @@ void main() {
   vec4 nf = texture2D(uNoise, vec2(vL.x + vL.z, vL.y) * 1.7);
   float pane = step(0.5, vGlow) * step(vGlow, 1.5), roof = step(1.5, vGlow);
   vec3 alb = vC * (0.80 + 0.25 * n.r + 0.20 * nf.a);
-  alb *= 1.0 - 0.22 * step(0.80, fract(vL.y * mix(2.6, 0.0, max(pane, roof)))) * (1.0 - abs(N.y));      // courses of stone and board
+  float wall = (1.0 - max(pane, roof)) * (1.0 - smoothstep(0.25, 0.5, abs(N.y)));
+  float course = fract(vL.y * mix(2.6, 0.0, max(pane, roof)));
+  alb *= 1.0 - 0.22 * step(0.80, course) * (1.0 - abs(N.y));      // courses of stone and board
+#ifndef OFFW
+  // what the courses are made of, read off the paint: brown is board (grain along it, each board its own tone, grey where the weather gets at it),
+  // the rest is stone or render (upright joints, staggered course by course). A slate roof lies in rows.
+  float along = dot(vL.xz, vec2(-N.z, N.x)), row = floor(vL.y * 2.6), nearP = 1.0 - smoothstep(25.0, 110.0, dist);
+  float wood = wall * smoothstep(1.15, 1.45, vC.r / max(vC.b, 0.01));
+  float grain = texture2D(uNoise, vec2(along * 0.11 + row * 0.37, vL.y * 5.0)).r;
+  alb *= mix(1.0, (0.78 + 0.5 * grain) * (0.90 + 0.22 * fract(sin(row * 12.9898 + floor(along * 0.31 + row * 0.5) * 78.233) * 43758.5453)), wood * nearP);
+  alb = mix(alb, vec3(dot(alb, vec3(0.33))) * 1.25, wood * 0.30 * smoothstep(0.35, 0.75, n.a));
+  float stoneW = wall * (1.0 - wood) * (1.0 - smoothstep(0.30, 0.50, dot(vC, vec3(0.33))));          // dressed stone shows its joints; white render does not
+  alb *= 1.0 - 0.16 * stoneW * nearP * step(0.93, fract(along * 1.15 + 0.5 * row)) * step(course, 0.80);
+  float slate = roof * nearP, sy = vL.y * 3.4, srow = floor(sy);          // a row of slates every 30 cm of height up the pitch
+  alb *= 1.0 - slate * (0.20 * step(0.84, fract(sy)) + 0.10 * step(0.90, fract(along * 1.9 + 0.5 * srow)) - 0.10 * (fract(sin(srow * 7.13) * 91.7) - 0.5));
+  alb *= 1.0 - 0.20 * wall * (1.0 - smoothstep(0.0, 0.7, vL.y));          // splashed and dirty at the foot
+#endif
 #ifdef OFFW
   float snowy = 0.0;
 #else
@@ -1039,8 +1056,17 @@ void main() {
   float sn = roof * snowy * smoothstep(0.25, 0.55, N.y + (n.a - 0.5) * 0.5 + snowy * 0.3);
   alb = mix(alb, vec3(0.82, 0.85, 0.91), sn);
   float shd = texture2D(uShadow, vUv).r * cloudShadow(vW);
-  vec3 amb = skyBase(vec3(0.0, 1.0, 0.0)) * (0.55 + 0.45 * N.y) + skyBase(normalize(vec3(N.x, 0.12, N.z))) * 0.40;
-  vec3 col = alb * (uSunCol * max(dot(N, uSun), 0.0) * shd + amb + nightLight(vW, N, shd));
+  // the eaves: their shadow falls down a sunlit wall as far as the sun's height throws it, and the wall under them is dim in any light
+  float occ = 1.0;
+  if (vEave.y > 0.0 && wall > 0.0) {
+    float under = vEave.x - vL.y, ndl = dot(N, uSun);
+    float reach = vEave.y * max(uSun.y, 0.0) / max(ndl, 0.06);
+    shd *= mix(1.0, smoothstep(reach - 0.05, reach + 0.07, under), wall * step(0.0, ndl) * step(-0.2, under));
+    occ = mix(1.0, 0.55 + 0.45 * smoothstep(-0.1, 1.3, under), wall * step(-0.3, under));
+  }
+  vec3 amb = skyFill((skyBase(vec3(0.0, 1.0, 0.0)) * (0.55 + 0.45 * N.y) + skyBase(normalize(vec3(N.x, 0.12, N.z))) * 0.40) * occ);
+  vec3 col = alb * ((uSunCol * max(dot(N, uSun), 0.0) * shd + amb) * mix(1.0, SNOW_STOP, sn * smoothstep(-0.05, 0.22, uSun.y)) + nightLight(vW, N, shd));
+  col += uSunCol * pow(max(dot(reflect(V, N), uSun), 0.0), 180.0) * shd * pane * 1.6;          // the sun in a window
   // panes mirror the sky by day and are lit from inside at night
   float night = 1.0 - smoothstep(-0.06, 0.10, uSun.y);
   col = mix(col, skyBase(reflect(V, N)) * 0.55, pane * 0.7);

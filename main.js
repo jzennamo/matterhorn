@@ -1304,9 +1304,10 @@ function boulderPush(p, pr) {
 
 const huts = [];
 function makeHuts() {
-  const pos = [], col = [], glow = [], loc = [], M = new THREE.Matrix4(), R = new THREE.Matrix4(), v = new THREE.Vector3();
+  const pos = [], col = [], glow = [], loc = [], eav = [], M = new THREE.Matrix4(), R = new THREE.Matrix4(), v = new THREE.Vector3();
+  let eave = [0, 0];          // the building in hand: the height of its eaves' edge above its floor, and how far they overhang (0, 0: no roof to speak of)
   const C = (hex) => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
-  const tri = (a, b, c, k, g = 0) => { for (const p of [a, b, c]) { v.set(p[0], p[1], p[2]).applyMatrix4(M); pos.push(v.x, v.y, v.z); loc.push(v.x - M.elements[12], v.y - M.elements[13], v.z - M.elements[14]); col.push(k[0], k[1], k[2]); glow.push(g); } };
+  const tri = (a, b, c, k, g = 0) => { for (const p of [a, b, c]) { v.set(p[0], p[1], p[2]).applyMatrix4(M); pos.push(v.x, v.y, v.z); loc.push(v.x - M.elements[12], v.y - M.elements[13], v.z - M.elements[14]); col.push(k[0], k[1], k[2]); glow.push(g); eav.push(eave[0], eave[1]); } };
   const quad = (a, b, c, d, k, g) => { tri(a, b, c, k, g); tri(a, c, d, k, g); };
   const box = (x0, y0, z0, x1, y1, z1, k, g) => {
     const p = [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], [x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]];
@@ -1331,6 +1332,7 @@ function makeHuts() {
     }
     const { cx, cz, yaw, lo, hi } = best, y0 = Math.min(hi - 0.25, lo + 2.2), hw = o.hw, hd = o.hd, top = o.h2 || o.h1, e = 0.6;      // on steep ground the back of the hut is dug into the slope
     M.makeTranslation(cx, y0, cz).multiply(R.makeRotationY(-yaw));
+    eave = o.hab ? [0, 0] : [top - (e * o.rise) / hd, e];
     if (o.hab) {          // Mars: a white habitat module on legs, an airlock, a solar array, a mast
       const legH = lo - y0 - 1.2;
       for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(sx * (hw - 0.6) - 0.16, legH, sz * (hd - 0.5) - 0.16, sx * (hw - 0.6) + 0.16, 0.7, sz * (hd - 0.5) + 0.16, steel);
@@ -1401,6 +1403,7 @@ function makeHuts() {
   hut(POI[1], { hw: 10, hd: 5.5, h1: 3.4, h2: 8.8, rise: 2.8, far: 22, wall1: C(0x8a8580), wall2: C(0x6a665f), roof: C(0x2f3338), shutter: C(0xa32020), flag: true });
   hut(POI[2], { hw: 2.8, hd: 2.0, h1: 2.6, rise: 1.3, far: 6, wall1: C(0x6b4a2c), roof: C(0x3a3a3a), shutter: C(0x3a2a1a) });
   }
+  eave = [0, 0];
   if (OFF) {          // the rim: a survey beacon in bands of orange and white
     const q = POI[3], x = q.x + 2.5, z = q.z + 1.5;
     M.makeTranslation(x, hAt(x, z) - 0.3, z);
@@ -1443,6 +1446,7 @@ function makeHuts() {
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   geo.setAttribute('aGlow', new THREE.Float32BufferAttribute(glow, 1));
+  geo.setAttribute('aEave', new THREE.Float32BufferAttribute(eav, 2));
   geo.setAttribute('aLocal', new THREE.Float32BufferAttribute(loc, 3));         // metres from the building's own corner: exact where world coordinates are not
   const m = new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader: SH2.PROP_VS, fragmentShader: SH2.PROP_FS, side: THREE.DoubleSide,
     uniforms: pick('uSun', 'uSunCol', 'uTime', 'uFog', 'uStorm', 'uNoise', 'uShadow', 'uCell') }));
@@ -1687,6 +1691,7 @@ const S = {
   wxQ: [], gust: 0, gustT: 4, gustLeft: 0, gustDur: 1, gustAmp: 0, gustDir: 0, verglas: 0, verg: false, iceT: 0, buzz: 0, boltT: 12, warnGust: -99, warnVerg: -99, warnPick: -99,
   breath: 0, breathPh: 0, stride: 0, wasAir: false,
   fall: null, respawn: new THREE.Vector3(), summited: false, startClock: 0,
+  expo: 1,          // the eye's adaptation: 1 is the exposure as tuned
   lunge: null, lipT: -99, lipDx: 0, lipDz: 1, warnLip: -99, stepX: 1e9, stepZ: 1e9, toldStep: false,          // high steps: the jump for a lip in flight; when a step last stopped you; where the last high step was paid for
   air: false, vy: 0, fp: true, bob: 0, sprinting: false,
   yaw: 0, pitch: -0.18, dist: 9, camPos: new THREE.Vector3(), flyPos: new THREE.Vector3(),
@@ -2531,7 +2536,7 @@ function updateSky(dt) {
     const mc = U.uMoonCol.value;
     sunLight.position.copy(S.pos).addScaledVector(U.uLight.value, 50); sunLight.target.position.copy(S.pos);
     sunLight.color.setRGB(U.uSunCol.value.x + mc.x, U.uSunCol.value.y + mc.y, U.uSunCol.value.z + mc.z); sunLight.intensity = vis * 0.9;
-    hemi.intensity = SEA ? 0.04 : AIRLESS ? 0.05 + 0.25 * sstep(-0.01, 0.2, u) : 0.25 + 1.3 * day * (1 - 0.5 * st) + 0.3 * U.uMoon.value.w;          // the Moon: no sky light, only what bounces off the ground
+    hemi.intensity = SEA ? 0.04 : AIRLESS ? 0.05 + 0.25 * sstep(-0.01, 0.2, u) : 0.25 + 1.9 * day * (1 - 0.5 * st) + 0.3 * U.uMoon.value.w;          // the Moon: no sky light, only what bounces off the ground
   }
   if (AIRLESS || SEA) wind.set(SEA ? 0.025 : 0); else wind.set(0.03 + 0.10 * (OFF ? 0.5 : sstep(2500, 4400, camera.position.y)) + 0.45 * Math.max(0, W.wind - 0.2) + 0.5 * S.gust);
 }
@@ -3661,6 +3666,15 @@ function frame(now) {
     fpsGap = false;
   }
 }
+// The eye adapts: exposure follows what the light meter in post.js reads, a third of the way and within a fifth either side (a snowfield still dazzles, a gully is still dim),
+// closing down quicker than it opens up. It does not open up at night: the dark is part of the climb. Nor where there is no air: a black sky fills
+// half the view by day and would be taken for darkness. Without the meter (Low graphics) it stays put.
+const EXP_BASE = 0.85, EXP_REF = -1.6;          // the exposure as tuned by hand, and the brightness (log2) of an ordinary sunlit view, where the two agree
+function adaptEye(dt, lum) {
+  const want = lum == null ? 1 : clamp(Math.pow(2, (EXP_REF - lum) * 0.35), 0.85, AIRLESS ? 1 : lerp(1, 1.2, sstep(-0.05, 0.2, U.uSun.value.y)));
+  S.expo += (want - S.expo) * Math.min(1, dt * (want < S.expo ? 1.8 : 0.7));
+  renderer.toneMappingExposure = EXP_BASE * S.expo;
+}
 function tick(dt) {
   S.t += dt; U.uTime.value = S.t;
   if (S.mode === 'title' && !reduceMotion) S.orbit += dt * 0.035;
@@ -3692,6 +3706,7 @@ function tick(dt) {
   const uw = camera.position.y < waterLevelAt(camera.position.x, camera.position.z);
   if (uw !== S.under) { S.under = uw; $('under').classList.toggle('on', uw); }
   if (U.uOrtho.value && U.uOrthoOn.value < 1) U.uOrthoOn.value = Math.min(1, U.uOrthoOn.value + dt * 0.7);
+  adaptEye(dt, post && gfxTier() !== 'low' ? post.lum : null);
   if (post && gfxTier() !== 'low') { renderer.getDrawingBufferSize(_dbs); post.setSize(_dbs.x, _dbs.y); post.render(scene, camera, U.uSun.value, U.uSunCol.value, S.shaft || 0); }
   else { renderer.setRenderTarget(null); renderer.render(scene, camera); }
   const holdsNow = updateHolds(dt);
