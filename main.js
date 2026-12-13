@@ -1834,11 +1834,17 @@ const roped = () => { const a = lastAnchor(); return a && a.distanceTo(S.pos) < 
 
 // ───────────────────────── what is underfoot ─────────────────────────
 let NOISE = null;
-function noiseA(x, z, scale) {            // the shader's own noise tile, read the same way: rock is loose where it looks loose
+function noiseUV(tu, tv, ch) {            // the shader's own noise tile, read the same way (ch: 0 red .. 3 alpha)
   if (!NOISE) return 0;
-  const u = (x / scale) * 256 - 0.5, v = (z / scale) * 256 - 0.5, i = Math.floor(u), j = Math.floor(v), fx = u - i, fy = v - j;
-  const at = (a, b) => NOISE[((((b % 256) + 256) % 256) * 256 + (((a % 256) + 256) % 256)) * 4 + 3];
+  const u = tu * 256 - 0.5, v = tv * 256 - 0.5, i = Math.floor(u), j = Math.floor(v), fx = u - i, fy = v - j;
+  const at = (a, b) => NOISE[((((b % 256) + 256) % 256) * 256 + (((a % 256) + 256) % 256)) * 4 + ch];
   return ((at(i, j) * (1 - fx) + at(i + 1, j) * fx) * (1 - fy) + (at(i, j + 1) * (1 - fx) + at(i + 1, j + 1) * fx) * fy) / 255;
+}
+const noiseA = (x, z, scale) => noiseUV(x / scale, z / scale, 3);
+// Rock is loose where it looks loose: the twin of looseQ in the terrain shader (shaders2.js). Bands of rotten strata, dipping with the beds.
+function looseAt(x, z) {
+  const s = x * 0.535 + z * 0.845, b = hBase(x, z) + x * 0.30 - z * 0.19;
+  return noiseUV(s / 110, b / 64, 3) + (noiseUV(s / 900 + 0.23, b / 380 + 0.23, 0) - 0.5) * 0.12;
 }
 const surf = { snow: false, ice: false, loose: false };
 function surfaceAt(x, z, g, slopeDeg) {
@@ -1847,7 +1853,7 @@ function surfaceAt(x, z, g, slopeDeg) {
   const sMax = lerp(0.25, 0.37, sstep(2900, 4300, h)) - 0.07 * aspect + 0.10 * S.snowAdd;
   surf.snow = !OFF && h > snowLine && slope < sMax + 0.04 && waterLevelAt(x, z) < h;
   surf.ice = surf.snow && slopeDeg >= 30;                    // steep snow is hard firn or ice: crampons and axe
-  surf.loose = !surf.snow && slopeDeg >= CFG.scrambleDeg && noiseA(x, z, 41) > 0.61;
+  surf.loose = !surf.snow && slopeDeg >= CFG.scrambleDeg && looseAt(x, z) > 0.615;
   return surf;
 }
 function localSlope(x, z) { const e = 0.9, dx = (hAt(x + e, z) - hAt(x - e, z)) / (2 * e), dz = (hAt(x, z + e) - hAt(x, z - e)) / (2 * e); return Math.atan(Math.hypot(dx, dz)) / DEG; }
@@ -3825,7 +3831,7 @@ async function boot() {
     $('status').textContent = OFF ? `${Math.round(SIZE * SIZE / 1e6)} km² of ${WLD.body} · ${WLD.credits} · stars: Yale Bright Star Catalogue` : `${nTrees.toLocaleString('en')} trees · 64 km² of swissALTI3D terrain · aerial photo SWISSIMAGE © swisstopo · stars: Yale Bright Star Catalogue · paths © OpenStreetMap contributors · far relief: Mapzen/AWS terrain tiles`;
     $('start').disabled = false; $('continue').disabled = false; document.body.classList.add('ready');
     if (innerWidth < 900) $('keys').classList.remove('on');
-    window.__game = { riserAt, sea: () => sea, wrecks: () => wrecks, seen, sonarPing, terrDebug: () => ({ terrWarm, terrState }), HOLD, updateHolds, PLANETS, planetsAt, planetLine, sats, meteors, spawnSat, spawnMeteor, slabAt, _rel, noiseA, hAt, hBase, hDraw, relAmt, relief, rock, localSlope, fauna, faunaManage, faunaSpot, pad, padStep, parseReport, padStatus, moon, moonName, updateMoon, U, toggleLamp, updateStars, starPts: () => starPts, boulderCell, boulderPush, toggleGait, post: () => post, scene, drone, gfxTier, applyGfx, huts, hutPush, S, U, POI, CFG, hAt, teleport, renderer, camera, startGame, route, keys, anchors, placeAnchor, step: updatePlayer, yeti, stepYeti: updateYeti, yetiPlace, lakes, waterLevelAt, setWeather, TP, tick, toggleTree, nearestTree, setStaminaMode, stMax, saveGame, readSave, restoreGame, setPause, PREF, applyPrefs, forecast, updateHazards, sfx, wind, track, SAVE_KEY, store, refreshTitleSave, newClimb, bivouac2: bivouac, treeGrid, jump, toggleTools, bivouac, toggleHelp, surfaceAt, localSlope, climber, fpRig, snowMat, toggleRappel, gps, track, toggleGPS, toggleTrack, gpsZoom, toggleView, trackRecord, printAt };
+    window.__game = { looseAt, riserAt, sea: () => sea, wrecks: () => wrecks, seen, sonarPing, terrDebug: () => ({ terrWarm, terrState }), HOLD, updateHolds, PLANETS, planetsAt, planetLine, sats, meteors, spawnSat, spawnMeteor, slabAt, _rel, noiseA, hAt, hBase, hDraw, relAmt, relief, rock, localSlope, fauna, faunaManage, faunaSpot, pad, padStep, parseReport, padStatus, moon, moonName, updateMoon, U, toggleLamp, updateStars, starPts: () => starPts, boulderCell, boulderPush, toggleGait, post: () => post, scene, drone, gfxTier, applyGfx, huts, hutPush, S, U, POI, CFG, hAt, teleport, renderer, camera, startGame, route, keys, anchors, placeAnchor, step: updatePlayer, yeti, stepYeti: updateYeti, yetiPlace, lakes, waterLevelAt, setWeather, TP, tick, toggleTree, nearestTree, setStaminaMode, stMax, saveGame, readSave, restoreGame, setPause, PREF, applyPrefs, forecast, updateHazards, sfx, wind, track, SAVE_KEY, store, refreshTitleSave, newClimb, bivouac2: bivouac, treeGrid, jump, toggleTools, bivouac, toggleHelp, surfaceAt, localSlope, climber, fpRig, snowMat, toggleRappel, gps, track, toggleGPS, toggleTrack, gpsZoom, toggleView, trackRecord, printAt };
     requestAnimationFrame(frame);
   } catch (err) {
     console.error(err);

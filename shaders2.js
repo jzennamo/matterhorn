@@ -154,9 +154,13 @@ void main() {
   // ---- real relief: bedding ledges and jointed blocks. Near the climber the fine mesh carries them as geometry;
   // the same function gives the normal here, so they are lit as steps from much further away.
   vec3 N0 = N;
-  float relA = texture2D(uRelief, uv).r, relF = relA * (1.0 - smoothstep(260.0, 720.0, dist)), relOcc = 0.0, relLip = 0.0;
+  float relA = texture2D(uRelief, uv).r, relF = relA * (1.0 - smoothstep(140.0, 420.0, dist)), relOcc = 0.0, relLip = 0.0;
   // reading the rock: rusty, shattered rock is loose; pale, clean slab has few holds; the dark lines between blocks are cracks to follow
-  float looseQ = smoothstep(0.59, 0.63, texture2D(uNoise, p.xz / 41.0).a), slabV = 0.0, jointV = 0.0;
+  // Loose rock lies in beds: bands of rotten strata dipping with the rest, a few metres thick and some tens long, more of them in some
+  // parts of a face than others. (Looked up by map position alone, each patch smeared into a tall curtain on a wall and the 41 m tile showed.)
+  // looseAt() in main.js reads the same two values: holds break where the rock looks rotten.
+  vec2 lq = vec2(p.x * 0.535 + p.z * 0.845, vH + p.x * 0.30 - p.z * 0.19);          // along the strike of the beds; across them
+  float looseQ = smoothstep(0.575, 0.655, texture2D(uNoise, lq / vec2(110.0, 64.0)).a + (texture2D(uNoise, lq / vec2(900.0, 380.0) + 0.23).r - 0.5) * 0.12), slabV = 0.0, jointV = 0.0;
 #if !defined(T_FAR) && !defined(T_NOREL)
   if (relF > 0.004) {
     vec2 gb = -N.xz / max(N.y, 0.12);
@@ -165,8 +169,9 @@ void main() {
     float rx = relief(p.xz + vec2(re, 0.0), vH + re * gb.x, ts, sb, fine), fx = gRelFine;
     float rz = relief(p.xz + vec2(0.0, re), vH + re * gb.y, ts, sb, fine), fz = gRelFine;
     float r0 = relief(p.xz, vH, ts, sb, fine), f0 = gRelFine;
-    relOcc = gRelOcc * relF; relLip = gRelLip * relF;
-    jointV = smoothstep(0.30, 0.85, gRelGroove) * relF * (1.0 - smoothstep(70.0, 260.0, dist)); slabV = sb * relF * (1.0 - looseQ) * (1.0 - gRelJoint);
+    float relD = relF * (1.0 - smoothstep(45.0, 200.0, dist));          // the step shading carries to a far face; its hairlines, a pixel wide out there, only scribble on it
+    relOcc = gRelOcc * relD; relLip = gRelLip * relD;
+    jointV = smoothstep(0.30, 0.85, gRelGroove) * relF * (1.0 - smoothstep(45.0, 170.0, dist)); slabV = sb * relF * (1.0 - looseQ) * (1.0 - gRelJoint);
     vec2 gr = gb + vec2(rx + fx - r0 - f0, rz + fz - r0 - f0) / re * relF;
     N = normalize(vec3(-gr.x, 1.0, -gr.y));
   }
