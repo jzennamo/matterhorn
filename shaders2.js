@@ -935,7 +935,9 @@ void main() {
   float cap = vInfo.w * smoothstep(0.34, 0.62, N.y + (n.r - 0.5) * 0.45);                 // and lying on whatever faces up
   float dust = vOff.z * smoothstep(0.50, 0.85, N.y + (nf.r - 0.5) * 0.4) * 0.85;
   float sn = max(max(cap, bank), dust);
+#ifndef OFFW
   alb = mix(alb, vec3(0.30, 0.31, 0.10) * (0.6 + 0.8 * nf.r), smoothstep(0.60, 0.74, n.a) * 0.45 * (1.0 - vInfo.w) * (1.0 - sn));    // lichen
+#endif
   alb = mix(alb, vec3(0.82, 0.85, 0.91), sn);
   float shd = texture2D(uShadow, vUv).r * cloudShadow(vW);
   float foot = mix(mix(0.50, 1.0, smoothstep(-0.02, 0.24, up)), 1.0, bank);

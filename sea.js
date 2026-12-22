@@ -399,7 +399,7 @@ export function makeWrecks(THREE, scene, hAt, route, U) {
     for (const s of [-1, 1]) parts.push(part(new THREE.SphereGeometry(0.6, 10, 6), bone, mul(T(s * 1.6, 0.08, 3.0), RY(s * 0.4), S3(0.8, 0.07, 1)), 0.2));          // shoulder blades
     // bacterial mats round it, where the mud is rich with what the whale left
     for (let k = 0; k < 14; k++) parts.push(part(new THREE.CircleGeometry(0.4 + rnd() * 0.9, 12), [0.86, 0.84, 0.70], mul(T((rnd() - 0.5) * 5, 0.03, 4 - rnd() * 11), RX(-Math.PI / 2)), 0.25));
-    const p = site(-9700, 26, 0.12), m = new THREE.Mesh(merge(parts), mat({ rough: 0.9 }));
+    const p = site(-10700, 24, 0.12), m = new THREE.Mesh(merge(parts), mat({ rough: 0.9 }));
     p.y -= 0.12; seat(m, p, 14);
     sites.push({ name: 'Whale skeleton', x: p.x, z: p.z, r: 14, bait: true, info: 'A whale skeleton (made up for the game). Dead whales do sink, and feed the animals of the deep for decades; none has been found this deep yet' });
   }
@@ -439,9 +439,13 @@ export function makeWrecks(THREE, scene, hAt, route, U) {
     parts.push(part(new THREE.CylinderGeometry(0.14, 0.14, 6, 8), rust, mul(T(4.5, 0.3, -6), RZ(Math.PI / 2 - 0.1), RY(0.3)), 0.3));      // and its top, on the bottom beside her
     for (let k = 0; k < 26; k++) parts.push(part(new THREE.ConeGeometry(0.05 + rnd() * 0.08, 0.4 + rnd() * 0.8, 5), [0.45, 0.22, 0.10], mul(T((rnd() < 0.5 ? -1 : 1) * (B - 0.1), D - 0.3 - rnd() * 0.6, (rnd() - 0.5) * L * 0.8), RX(Math.PI)), 0.3));   // rusticles
     for (let k = 0; k < 9; k++) parts.push(part(new THREE.BoxGeometry(0.8 + rnd(), 0.6 + rnd() * 0.6, 0.8 + rnd()), [0.22, 0.17, 0.12], mul(T((rnd() < 0.5 ? -1 : 1) * (B + 2 + rnd() * 6), 0.2, (rnd() - 0.5) * L), RY(rnd() * 3)), 0.4));   // spilled cargo
-    const p = site(-7450, 45, 0.12); p.roll = 0.17;
+    const p = site(-8900, 42, 0.12); p.roll = 0.17;
     const m = new THREE.Mesh(merge(parts), mat({ rough: 0.75, metal: 0.25, side: THREE.DoubleSide }));
     p.y -= 1.6; seat(m, p, L);
+    // what grows on her glows: enough to make out the shape of a ship from the edge of the lamp
+    { const g = new THREE.SphereGeometry(0.16, 8, 6), gm = new THREE.MeshBasicMaterial({ color: 0x4fd8c8, fog: false }), im = new THREE.InstancedMesh(g, gm, 90), o = new THREE.Object3D();
+      for (let k = 0; k < 90; k++) { const v = (k / 89 - 0.5) * L, side = k % 3; o.position.set(side === 2 ? 0 : (side ? 1 : -1) * B * Math.sqrt(Math.max(0.05, 1 - Math.pow(2 * v / L, 4))), side === 2 ? D + 0.4 + (Math.abs(v - 14 * Math.sign(1)) < 1 ? 6 : 0) : D + 0.1, v); o.scale.setScalar(0.5 + rnd()); o.updateMatrix(); im.setMatrixAt(k, o.matrix); }
+      im.frustumCulled = false; m.add(im); const l1 = new THREE.PointLight(0x58d8c8, 60, 30, 1.6); l1.position.set(B + 5, D + 5, 8); m.add(l1); }
     solids.push({ x: p.x, z: p.z, yaw: p.yaw, hw: B + 0.4, hl: L / 2 + 0.4, top: p.y + D + 1.6 });
     sites.push({ name: 'Shipwreck', x: p.x, z: p.z, r: 40, bait: true, info: 'A shipwreck (made up for the game). The deepest wreck yet found, the destroyer USS Samuel B. Roberts, lies at 6 865 m in the Philippine Trench, a little higher than here' });
   }
