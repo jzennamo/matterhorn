@@ -271,6 +271,48 @@ float relief(vec2 xz, float h, float ts, float slab, float fine) {
   }
   return d;
 }
+// relief() at three points at once, for the slope of the rock: x: a step re along x, y: a step along z, z: the point itself (the same number
+// relief() gives, and the globals are set from it). gb: how fast the smooth ground rises along x and z. The random numbers are the costly part, and
+// over so short a step they are the same ones, so they are drawn once: a step that leaves its cell stays on that cell's edge, where the noise is level.
+vec3 rmix3(vec2 i, vec3 fx, vec3 fy) { return mix(mix(vec3(rh21(i)), vec3(rh21(i + vec2(1.0, 0.0))), fx), mix(vec3(rh21(i + vec2(0.0, 1.0))), vec3(rh21(i + vec2(1.0, 1.0))), fx), fy); }
+vec3 rvn3(vec3 x, vec3 y) {
+  vec2 i = floor(vec2(x.z, y.z)); vec3 fx = clamp(x - i.x, 0.0, 1.0), fy = clamp(y - i.y, 0.0, 1.0);
+  return rmix3(i, fx * fx * (3.0 - 2.0 * fx), fy * fy * (3.0 - 2.0 * fy));
+}
+vec3 rpl3(vec3 x, vec3 y, float w) { vec2 i = floor(vec2(x.z, y.z)); return rmix3(i, smoothstep(0.5 - w, 0.5 + w, x - i.x), smoothstep(0.5 - w, 0.5 + w, y - i.y)); }
+vec3 rvn3(vec3 x, float y) {          // along a line
+  float i = floor(x.z), j = floor(y), fy = y - j; vec3 fx = clamp(x - i, 0.0, 1.0); fx = fx * fx * (3.0 - 2.0 * fx); fy = fy * fy * (3.0 - 2.0 * fy);
+  return mix(vec3(mix(rh21(vec2(i, j)), rh21(vec2(i, j + 1.0)), fy)), vec3(mix(rh21(vec2(i + 1.0, j)), rh21(vec2(i + 1.0, j + 1.0)), fy)), fx);
+}
+vec3 relief3(vec2 xz, float h, vec2 gb, float re, float ts, float slab, float fine, out vec3 fine3) {
+  vec3 X = xz.x + vec3(re, 0.0, 0.0), Z = xz.y + vec3(0.0, re, 0.0), Y = h + vec3(re * gb, 0.0);
+  vec3 wx = rvn3(X / 9.0 + 5.3, Z / 9.0 + 5.3) - 0.5, wy = rvn3(X / 9.0 + 71.9, Z / 9.0 + 71.9) - 0.5;
+  vec3 qx = X * 0.8 - Z * 0.6 + wx * 4.2, qy = X * 0.6 + Z * 0.8 + wy * 4.2, q2x = X * 0.94 + Z * 0.34 - wy * 2.8, q2y = Z * 0.94 - X * 0.34 - wx * 2.8;
+  vec3 px = qx / 5.2 + 3.7, py = qy / 7.6 + 3.7;
+  vec3 blk = rpl3(px, py, 0.035) * 0.6 + rpl3(q2x / 2.1 + 9.4, q2y / 3.1 + 9.4, 0.08) * 0.4;
+  vec3 jx = abs(fract(px) - 0.5) * 5.2, jy = abs(fract(py) - 0.5) * 7.6;
+  vec2 jw = vec2(smoothstep(0.50, 0.62, rvn(vec2(rh21(vec2(floor(px.z), 3.0)) * 40.0, py.z * 0.37))),
+                 smoothstep(0.50, 0.62, rvn(vec2(px.z * 0.37, rh21(vec2(floor(py.z), 11.0)) * 40.0)))) * (1.0 - 0.75 * slab);
+  vec3 groove = max((1.0 - smoothstep(0.0, 0.40, jx)) * jw.x, (1.0 - smoothstep(0.0, 0.40, jy)) * jw.y);
+  gRelJoint = max((1.0 - smoothstep(0.3, 0.7, jx.z)) * jw.x, (1.0 - smoothstep(0.3, 0.7, jy.z)) * jw.y); gRelGroove = groove.z;
+  vec3 hw = Y + (rvn3(Y / 5.3, 3.3) - 0.5) * 2.0 + (rvn3(Y / 19.0, 8.7) - 0.5) * 3.0;
+  vec3 u = (hw + X * 0.30 - Z * 0.19 + (rvn3(X / 13.0 + 17.0, Z / 13.0 + 17.0) - 0.5) * 3.4 + (rvn3(X / 3.9 + 29.0, Z / 3.9 + 29.0) - 0.5) * 0.8) / 1.7 + blk * 1.37;
+  vec3 f3 = fract(u); float k = floor(u.z), f = u.z - k;
+  float s = (0.65 + 0.45 * rh21(vec2(k, 7.0))) * (0.06 + 0.94 * smoothstep(0.27, 0.53, rvn(vec2(qx.z / 4.5 + k * 3.1, k * 1.7))));
+  s *= 1.0 - 0.7 * slab;
+  float e = min(max(0.09 + 0.08 * rh21(vec2(k, 23.0)), 0.06 * ts), 0.45);
+  gRelFr = f; gRelE = e; gRelH = 1.7 * (s * (1.0 - 2.0 * e) + 2.0 * e);
+  gRelOcc = s * smoothstep(0.5 - e - 0.20, 0.5 - e, f) * (1.0 - smoothstep(0.5 - e, 0.5 + e * 0.4, f));
+  gRelLip = s * smoothstep(0.5 + e * 0.5, 0.5 + e, f) * (1.0 - smoothstep(0.5 + e, 0.5 + e + 0.07, f));
+  fine3 = vec3(0.0);
+  if (fine > 0.0) {
+    vec3 u2 = u * 3.3 + 0.41, f2 = fract(u2); float k2 = floor(u2.z);
+    float s2 = 0.15 + 0.6 * rh21(vec2(k2, 41.0)), e2 = 0.10 + 0.08 * rh21(vec2(k2, 57.0));
+    fine3 = ((smoothstep(0.5 - e2, 0.5 + e2, f2) - f2) * s2 * 0.5 + (rpl3(q2x / 0.62 + 9.1, q2y / 0.95 + 9.1, 0.10) - 0.5) * 0.11) * fine;
+  }
+  gRelFine = fine3.z;
+  return (smoothstep(0.5 - e, 0.5 + e, f3) - f3) * s * 1.7 + (blk - 0.5) * 0.4 - groove * 0.20;
+}
 `;
 export const GROUND = RELIEF + /* glsl */ `
 uniform sampler2D uHeight;
@@ -873,6 +915,8 @@ void main() {
   vec2 g = xz / uCell;
   vec2 uv = (g + 0.5) / 2049.0;
   float h = baseH(g);          // not groundH: the rock steps it adds lie on steep bare ground, where no grass grows, and working them out for every blade cost more than the blades
+  vec4 cp = projectionMatrix * viewMatrix * vec4(xz.x, h + 0.15, xz.y, 1.0);          // out of view, with half a metre to spare: skip it before the costly part
+  if (cp.w < -0.6 || abs(cp.x) > cp.w + 0.6 * (projectionMatrix[0][0] + 1.0) || abs(cp.y) > cp.w + 0.6 * (projectionMatrix[1][1] + 1.0)) { gl_Position = vec4(0.0, 0.0, -2.0, 1.0); return; }
   vec4 nt = textureLod(uNorm, uv, 0.0);
   vec2 nxz = nt.xy * 2.0 - 1.0;
   float slope = 1.0 - sqrt(max(1.0 - dot(nxz, nxz), 1e-3));
@@ -975,6 +1019,8 @@ void main() {
   vec2 g = xz / uCell;
   vec2 uv = (g + 0.5) / 2049.0;
   float h = baseH(g);          // see GRASS_VS
+  vec4 cp = projectionMatrix * viewMatrix * vec4(xz.x, h + 0.15, xz.y, 1.0);          // out of view, with half a metre to spare: skip it before the costly part
+  if (cp.w < -0.6 || abs(cp.x) > cp.w + 0.6 * (projectionMatrix[0][0] + 1.0) || abs(cp.y) > cp.w + 0.6 * (projectionMatrix[1][1] + 1.0)) { gl_Position = vec4(0.0, 0.0, -2.0, 1.0); return; }
   vec4 nt = textureLod(uNorm, uv, 0.0);
   vec2 nxz = nt.xy * 2.0 - 1.0;
   float slope = 1.0 - sqrt(max(1.0 - dot(nxz, nxz), 1e-3));

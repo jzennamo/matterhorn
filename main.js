@@ -859,7 +859,11 @@ function updateMeadow() {
   const c = grassCenter.value;
   let lo = 1e9;
   for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) lo = Math.min(lo, hBase(c.x + i * 32, c.z + j * 32));
-  for (const m of meadowMeshes) m.visible = !OFF && lo < 3260;
+  const grass = !OFF && lo < 3260;
+  for (const m of meadowMeshes) m.visible = grass;
+  // Four samples a pixel are for the blades, which break into dots without them. High smooths edges in a pass of its own (FXAA), and up on the rock
+  // that does alone: a tenth of the frame saved. (40 m between on and off: each change makes the picture's buffers anew.)
+  if (post) { if (grass || !post.fxaa) post.samples = 4; else if (OFF || lo > 3300) post.samples = 0; }
 }
 function makeGrass() {
   const n = LITE ? 60000 : 170000, seed = new Float32Array(n * 3), rnd = mulberry(21);
