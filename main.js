@@ -303,7 +303,7 @@ const U = {
   uRock: { value: null }, uNormMap: { value: new THREE.Vector2(1, 0) }, uSnowAdd: { value: 0 }, uBlow: { value: 0 },
   uCloudQ: { value: 0 }, uOrtho: { value: null }, uOrthoOn: { value: 0 },
   uAurora: { value: 0 }, uStarM: { value: new THREE.Matrix3() }, uPhobos: { value: new THREE.Vector4(0, -1, 0, 0) }, uDeimos: { value: new THREE.Vector4(0, -1, 0, 0) },
-  uEuropa: { value: new THREE.Vector4() }, uGanymede: { value: new THREE.Vector4() }, uSunI: { value: 3 }, uPlume: { value: [new THREE.Vector4(), new THREE.Vector4()] }, uPlumeR: { value: new THREE.Vector4() }, uNightGlow: { value: 0 }, uLavaM: { value: null }, uJupMap: { value: null }, uMilky: { value: null }, uJupReal: { value: 0 }, uPing: { value: new THREE.Vector4(0, 0, 0, -99) }, uLamp: { value: new THREE.Vector4() }, uLampDir: { value: new THREE.Vector3(0, 0, 1) },
+  uEuropa: { value: new THREE.Vector4() }, uGanymede: { value: new THREE.Vector4() }, uSunI: { value: 3 }, uPlume: { value: [new THREE.Vector4(), new THREE.Vector4()] }, uPlumeR: { value: new THREE.Vector4() }, uNightGlow: { value: 0 }, uLavaM: { value: null }, uJupMap: { value: null }, uMilky: { value: null }, uMilkyK: { value: 1 }, uJupReal: { value: 0 }, uPing: { value: new THREE.Vector4(0, 0, 0, -99) }, uLamp: { value: new THREE.Vector4() }, uLampDir: { value: new THREE.Vector3(0, 0, 1) },
   uHutA: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] },      // huts as boxes, for their shadows: x, z, cos, sin
   uHutB: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] },      // half length, half depth, floor height, height
 };
@@ -723,20 +723,28 @@ function makeJupiterMap() {
       U.uJupMap.value = t; U.uJupReal.value = 1;
     }).catch(() => {});
 }
-// The Milky Way, painted once into a map in galactic coordinates (all of longitude, 50° either side of the plane) and looked up by the sky.
+// The Milky Way in galactic coordinates: all of longitude, 50° either side of the plane, stored as square roots for the faint end. It is the light
+// of the stars too faint for the catalogue, from NASA's Deep Star Maps 2020 (made from ESA's Gaia survey). If it cannot be had, one is painted.
 function makeMilkyWay() {
+  const t0 = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); t0.needsUpdate = true; U.uMilky.value = t0;
+  fetch('./milkyway.jpg').then((r) => { if (!r.ok) throw new Error('milkyway.jpg'); return r.blob(); })
+    .then((b) => createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none', imageOrientation: 'flipY', ...(LITE ? { resizeWidth: 2048, resizeHeight: 569, resizeQuality: 'high' } : {}) }))
+    .then((bm) => { const t = new THREE.Texture(bm); t.flipY = false; t.wrapS = THREE.RepeatWrapping; t.minFilter = t.magFilter = THREE.LinearFilter; t.generateMipmaps = false; t.needsUpdate = true; U.uMilky.value = t; U.uMilkyK.value = 1; })
+    .catch(() => paintMilkyWay());
+}
+function paintMilkyWay() {
   const rt = new THREE.WebGLRenderTarget(LITE ? 2048 : 4096, LITE ? 512 : 1024, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, depthBuffer: false });
   const sc = new THREE.Scene(), cam = new THREE.Camera(), mat = new THREE.ShaderMaterial({ vertexShader: SH.JUPMAP_VS, fragmentShader: SH.MILKY_FS, depthTest: false, depthWrite: false, toneMapped: false, defines: { MWW: rt.width.toFixed(1), MWH: rt.height.toFixed(1) } });
   const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat); q.frustumCulled = false; sc.add(q);
   renderer.setRenderTarget(rt); renderer.render(sc, cam); renderer.setRenderTarget(null); mat.dispose(); q.geometry.dispose();
-  U.uMilky.value = rt.texture;
+  U.uMilky.value = rt.texture; U.uMilkyK.value = 0;
 }
 function makeSky() {
   if (!SEA) makeMilkyWay();
   if (IO) makeJupiterMap();
   const m = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 4), new THREE.ShaderMaterial({
     vertexShader: SH.SKY_VS, fragmentShader: SH.SKY_FS, side: THREE.BackSide, depthWrite: false,
-    uniforms: pick('uSun', 'uSunCol', 'uTime', 'uFog', 'uStorm', 'uNoise', 'uCloud', 'uWind', 'uAurora', 'uPhobos', 'uDeimos', 'uEuropa', 'uGanymede', 'uSunI', 'uPlume', 'uPlumeR', 'uJupMap', 'uJupReal', 'uMilky'),
+    uniforms: pick('uSun', 'uSunCol', 'uTime', 'uFog', 'uStorm', 'uNoise', 'uCloud', 'uWind', 'uAurora', 'uPhobos', 'uDeimos', 'uEuropa', 'uGanymede', 'uSunI', 'uPlume', 'uPlumeR', 'uJupMap', 'uJupReal', 'uMilky', 'uMilkyK'),
   }));
   m.frustumCulled = false; m.renderOrder = 10; scene.add(m);
 }
@@ -2934,10 +2942,10 @@ function updateWanderers(dt, u, st) {
 }
 
 // ───────────────────────── sun, weather ─────────────────────────
+const clockRate = (sunY) => PREF.time / 3600 * (sunY < -0.08 && PREF.nightFast ? 14 : 1);       // game hours per real second: the nights run fast
 function updateSky(dt) {
   if (S.mode !== 'title' || !reduceMotion) {
-    const night = U.uSun.value.y < -0.08;
-    let rate = PREF.time / 3600 * (night && PREF.nightFast ? 14 : 1);       // game hours per real second
+    let rate = clockRate(U.uSun.value.y);
     if (keys.has('KeyT')) rate = 1.6; if (keys.has('KeyG')) rate = -1.6;
     if (S.mode === 'title') rate = 0;
     S.hour = (S.hour + rate * dt + 24) % 24; S.moonT += rate * dt / 24;
@@ -3821,13 +3829,18 @@ const fmtHM = (h) => { h = ((h % 24) + 24) % 24; let hh = Math.floor(h), m = Mat
 const lunarTime = () => { const w = Math.atan2(Math.sin(lunarW()), Math.cos(lunarW())), d = (Math.PI / 2 - w) / (2 * Math.PI) * SYNODIC;
   const f = (days) => (IO ? `${Math.max(1, Math.round(days * 24))} hours` : `${Math.max(1, Math.round(days))} Earth days`);
   return d > 0 ? `no weather, ever. Sunset in ${f(d)}` : `no weather, ever. Sunrise in ${f(d + SYNODIC * 0.5)}`; };
+// The hour it will be once the weather timer has run t further. The clock is walked there in small steps, because it speeds up at night.
+function hourAfter(h, t) {
+  const la = (OFF ? WLD.lat : 45.98) * DEG, dec = 15 * DEG, dt = 0.5;          // the sun of updateSky
+  for (; t > 0; t -= dt) h += clockRate(Math.sin(la) * Math.sin(dec) + Math.cos(la) * Math.cos(dec) * Math.cos((h - 12) * 15 * DEG)) * Math.min(t, dt) / wxSpeed();
+  return h;
+}
 function forecast() {
   if (AIRLESS) return lunarTime();
   wxFill();
-  const hps = PREF.time / 3600 / wxSpeed();
-  let h = S.hour + Math.max(0, S.wxTimer) * hps, s = `${WX[S.wx].name} until about ${fmtHM(h)}`;
-  const a = S.wxQ[0], b = S.wxQ[1]; h += a.d * hps;
-  s += `, then ${WX[a.k].name.toLowerCase()} until about ${fmtHM(h)}, then ${WX[b.k].name.toLowerCase()}.`;
+  const a = S.wxQ[0], b = S.wxQ[1], h1 = hourAfter(S.hour, S.wxTimer), h2 = hourAfter(h1, a.d);
+  const at = (h, was) => fmtHM(h) + (h >= 24 && was < 24 ? ' tomorrow' : '');
+  let s = `${WX[S.wx].name} until about ${at(h1, S.hour)}, then ${WX[a.k].name.toLowerCase()} until about ${at(h2, h1)}, then ${WX[b.k].name.toLowerCase()}.`;
   if (!SEA && (S.wx === 'storm' || a.k === 'storm' || b.k === 'storm')) s += ' Storm on the way: stay low or stay in.';
   return s;
 }
@@ -4310,7 +4323,7 @@ async function boot() {
     U.uRelief.value.needsUpdate = true;
     bindInput(); applyPrefs(false); refreshTitleSave(); addEventListener('resize', resize); resize();
     updateSky(0); updateShadow(true);
-    $('status').textContent = OFF ? `${Math.round(SIZE * SIZE / 1e6)} km² of ${WLD.body} · ${WLD.credits} · stars: Yale Bright Star Catalogue` : `${nTrees.toLocaleString('en')} trees · 64 km² of swissALTI3D terrain · aerial photo SWISSIMAGE © swisstopo · stars: Yale Bright Star Catalogue · paths © OpenStreetMap contributors · far relief: Mapzen/AWS terrain tiles`;
+    $('status').textContent = OFF ? `${Math.round(SIZE * SIZE / 1e6)} km² of ${WLD.body} · ${WLD.credits} · stars: Yale Bright Star Catalogue${SEA ? '' : ' · Milky Way: NASA/GSFC SVS from ESA/Gaia/DPAC'}` : `${nTrees.toLocaleString('en')} trees · 64 km² of swissALTI3D terrain · aerial photo SWISSIMAGE © swisstopo · stars: Yale Bright Star Catalogue · Milky Way: NASA/GSFC SVS from ESA/Gaia/DPAC · paths © OpenStreetMap contributors · far relief: Mapzen/AWS terrain tiles`;
     $('start').disabled = false; $('continue').disabled = false; document.body.classList.add('ready');
     if (innerWidth < 900) $('keys').classList.remove('on');
     window.__game = { worstDrop, finds, fixed, onFixed, signs: () => signs, rover: () => rover, toggleRover, roverNear, parkRover, postNear, looseAt, riserAt, die, bivouac, readLog, ghost, sea: () => sea, wrecks: () => wrecks, seen, sonarPing, terrDebug: () => ({ terrWarm, terrState }), HOLD, updateHolds, PLANETS, planetsAt, planetLine, sats, meteors, spawnSat, spawnMeteor, slabAt, _rel, noiseA, hAt, hBase, hDraw, relAmt, relief, rock, localSlope, fauna, faunaManage, faunaSpot, pad, padStep, parseReport, padStatus, moon, moonName, updateMoon, U, toggleLamp, updateStars, starPts: () => starPts, boulderCell, boulderPush, toggleGait, post: () => post, scene, drone, gfxTier, applyGfx, huts, hutPush, S, U, POI, CFG, hAt, teleport, renderer, camera, startGame, route, keys, anchors, placeAnchor, step: updatePlayer, yeti, stepYeti: updateYeti, yetiPlace, lakes, waterLevelAt, setWeather, TP, tick, toggleTree, nearestTree, setStaminaMode, stMax, saveGame, readSave, restoreGame, setPause, PREF, applyPrefs, forecast, updateHazards, sfx, wind, track, SAVE_KEY, store, refreshTitleSave, newClimb, bivouac2: bivouac, treeGrid, jump, toggleTools, bivouac, toggleHelp, surfaceAt, localSlope, climber, fpRig, snowMat, toggleRappel, gps, track, toggleGPS, toggleTrack, gpsZoom, toggleView, trackRecord, printAt };

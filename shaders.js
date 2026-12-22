@@ -434,7 +434,7 @@ void main() {
 export const SKY_FS = COMMON + /* glsl */ `
 varying vec3 vDir;
 uniform float uAurora;
-uniform sampler2D uMilky;
+uniform sampler2D uMilky; uniform float uMilkyK;          // 1: the real map, 0: the painted one
 float gPx;          // the size of a pixel on the sky, in radians: planets choose their own mip level by it (left to the hardware, the level is undefined where the disc ends)
 #define MILKY 0.21
 // Density inside the cloud slab: flat bases, tops that thin out, so thick parts of the field tower.
@@ -626,14 +626,19 @@ void main() {
     float lon = atan(-dot(e, cross(GP, GC)), dot(e, GC)), lat = asin(clamp(dot(e, GP), -1.0, 1.0));          // galactic longitude and latitude (this frame is left-handed, hence the sign)
     vec2 mu = vec2(0.5 - lon / 6.2831853, 0.5 + lat / 1.7453293);
     if (mu.y > 0.0 && mu.y < 1.0) {
-      vec3 mw = textureLod(uMilky, mu, 0.0).rgb; mw *= mw;                                    // stored as a square root, for the faint end
+      vec3 mw = textureLod(uMilky, mu, 0.0).rgb; mw *= mw * mix(1.0, 2.6, uMilkyK);                                    // stored as a square root, for the faint end
 #ifdef AIRLESS
       float ext = 1.0;                                                                       // nothing between you and it
 #else
       float ext = smoothstep(-0.02, 0.30, rd.y);
       mw = mix(mw * vec3(1.0, 0.80, 0.60), mw, smoothstep(0.0, 0.35, rd.y));                   // reddened by the thick air low down
 #endif
-      mw = mix(vec3(dot(mw, vec3(0.30, 0.55, 0.15))), mw, 0.90);                              // the dark-adapted eye sees little colour
+      mw *= smoothstep(0.0, 0.05, mu.y) * (1.0 - smoothstep(0.95, 1.0, mu.y));                // no edge where the map ends
+#ifdef AIRLESS
+      mw = mix(vec3(dot(mw, vec3(0.30, 0.55, 0.15))), mw, 0.95);
+#else
+      mw = mix(vec3(dot(mw, vec3(0.30, 0.55, 0.15))) * vec3(0.92, 0.98, 1.10), mw, 0.50);
+#endif                              // the dark-adapted eye sees little colour
       col += mw * MILKY * night * (1.0 - uStorm) * ext * (1.0 - 0.82 * uMoon.w);              // moonlight drowns it
     }
   }
