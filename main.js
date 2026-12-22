@@ -536,6 +536,14 @@ function makeFar() {
     uniforms: { ...pick('uSun', 'uSunCol', 'uTime', 'uFog', 'uStorm', 'uNoise', 'uSnowAdd', 'uLavaM', 'uNightGlow'), uFarH: { value: hT }, uFarN: { value: nT }, uFarP: { value: new THREE.Vector4(m.x0, m.cell, n, SIZE) }, ...(OFF ? { uFarC: { value: fc } } : {}) },
   });
   const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; mesh.renderOrder = -1; scene.add(mesh);
+  if (!OFF) {          // Zermatt and the hamlets down the valley, and the hotels on the ridges, after dark
+    const fh = (x, z) => at(Math.round((x - m.x0) / m.cell), Math.round((z - (m.z0 ?? m.x0)) / m.cell)), rnd = mulberry(1865), P = [], K = [], g = () => (rnd() + rnd() + rnd() - 1.5) * 0.9;
+    const town = (x, z, n, along, across, dx, dz, up = 14) => { const l = Math.hypot(dx, dz); for (let k = 0; k < n; k++) { const a = g() * along, b = g() * across, px = x + dx / l * a - dz / l * b, pz = z + dz / l * a + dx / l * b; P.push(px, fh(px, pz) + up + rnd() * 12, pz); K.push(0.35 + 0.65 * rnd() * rnd(), rnd(), rnd() < 0.16 ? 1 : 0); } };
+    town(9960, 1400, 620, 1150, 420, 0.42, -0.91); town(10250, 400, 170, 700, 260, 0.45, -0.9); town(12500, -3700, 200, 700, 260, 0.3, -0.95); town(13400, -7300, 90, 500, 200, 0.2, -1); town(12730, 5590, 12, 50, 30, 1, 0, 25); town(11900, 3600, 16, 160, 60, 1, 0.3, 25);
+    const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); lg.setAttribute('aK', new THREE.Float32BufferAttribute(K, 3));
+    const lm = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, vertexShader: SH2.TOWN_VS, fragmentShader: SH2.TOWN_FS, uniforms: { ...pick('uSun', 'uSunCol', 'uTime', 'uFog', 'uStorm', 'uNoise'), uPx: { value: 1 } } });
+    town.mesh = new THREE.Points(lg, lm); town.mesh.frustumCulled = false; town.mesh.renderOrder = 5; scene.add(town.mesh);
+  }
   camera.far = Math.max(110000, -m.x0 * 1.6); camera.updateProjectionMatrix();
   farData = null;
 }
@@ -890,6 +898,17 @@ function makeFlowers() {
 }
 
 let snowMat;
+// The banner of the Matterhorn: in a wind, snow and cloud stream off the summit to leeward.
+let banner = null;
+function makeBanner() {
+  if (OFF) return;
+  const n = 420, P = new Float32Array(n * 3), K = new Float32Array(n * 4), rnd = mulberry(44); for (let i = 0; i < n * 4; i++) K[i] = rnd();
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(P, 3)); geo.setAttribute('aS', new THREE.BufferAttribute(K, 4));
+  const s = meta.pois.summit;
+  banner = new THREE.Points(geo, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, vertexShader: SH2.BANNER_VS, fragmentShader: SH2.BANNER_FS,
+    uniforms: { ...pick('uSun', 'uSunCol', 'uTime', 'uFog', 'uStorm', 'uNoise'), uTop: { value: new THREE.Vector3(s[0], s[2], s[1]) }, uDir: { value: new THREE.Vector2(1, 0.3) }, uAmt: { value: 0 }, uPhase: { value: 0 }, uScr: { value: 900 } } }));
+  banner.frustumCulled = false; banner.renderOrder = 15; scene.add(banner);
+}
 function makeSnow() {
   // every flake is a quad drawn as a streak along its own motion; see SNOW_VS
   const n = LITE ? 9000 : 28000, seed = new Float32Array(n * 4), rnd = mulberry(5);
@@ -1207,7 +1226,7 @@ let suitGlow = null, pingT = -99, sea = null, wrecks = null, seaLook = 0;
 const seen = new Set();
 function updateSea(dt) {
   const play = S.mode === 'play', c = play ? S.pos : camera.position;
-  sea.update(dt, U.uTime.value, c, !play ? 0 : S.air && S.vy > 0.3 ? 2 : S.moving ? 1 : 0);
+  sea.update(dt, U.uTime.value, c, !play ? 0 : S.air && S.vy > 0.3 ? 2 : S.moving ? 1 : 0, S.mode === 'play' && !S.lamp);
   if (!play) { if (U.uTime.value > 0.8 && U.uTime.value - pingT > 6.5) sonarPing(true); return; }          // on the title screen the sonar shows the trench
   if ((seaLook -= dt) > 0) return;
   seaLook = 0.4;
@@ -1240,13 +1259,14 @@ function sonarPing(quiet) {
 function toggleLamp() {
   if (S.mode !== 'play') return;
   S.lamp = !S.lamp; $('bLamp').classList.toggle('active', S.lamp); sfx.clink();
+  if (SEA && !S.lamp && !S.toldDark) { S.toldDark = true; return toast('Lamp off. Wait for your eyes: a good deal down here makes its own light.', 4200); }
   toast(S.lamp ? 'Headlamp on' : 'Headlamp off', 1400);
 }
 function updateLamp() {
   const dark = S.drive && (U.uSun.value.y < 0.03 || !sunVisible(S.pos.x, S.pos.y + 1, S.pos.z)), on = (S.lamp || dark) && S.mode === 'play' && !S.deep, LW = SEA ? 11 : 8;
   U.uLamp.value.w = on ? LW : 0;
   if (lampSpot) lampSpot.intensity = on ? (SEA ? 35 : 260) : 0;
-  if (suitGlow) { suitGlow.intensity = S.mode === 'play' ? (S.fp ? 9 : 26) : 0; if (S.fp) suitGlow.position.set(S.pos.x, S.pos.y + 1.4, S.pos.z); else suitGlow.position.set(S.pos.x + (camera.position.x - S.pos.x) * 0.3, S.pos.y + 2.6, S.pos.z + (camera.position.z - S.pos.z) * 0.3); }
+  if (suitGlow) { suitGlow.intensity = S.mode === 'play' ? (S.fp ? 9 : 26) * (S.lamp ? 1 : 0.08) : 0; if (S.fp) suitGlow.position.set(S.pos.x, S.pos.y + 1.4, S.pos.z); else suitGlow.position.set(S.pos.x + (camera.position.x - S.pos.x) * 0.3, S.pos.y + 2.6, S.pos.z + (camera.position.z - S.pos.z) * 0.3); }
   if (!on) return;
   const d = U.uLampDir.value;
   if (S.drive) { const c = Math.cos(-0.10); d.set(Math.sin(rover.yaw) * c, 0, Math.cos(rover.yaw) * c); d.y = -0.13 - (rover.n.x * d.x + rover.n.z * d.z); d.normalize(); U.uLamp.value.set(rover.x + d.x * 1.7, rover.y + 1.0, rover.z + d.z * 1.7, LW * 3); }          // the rover's own headlights: on by themselves in the dark
@@ -1879,7 +1899,18 @@ function makeSigns(route) {
 let signs = null;
 
 // The marked trail. On the Matterhorn: from Schwarzsee by the footpath to the Hörnli hut, then the Hörnligrat. Elsewhere: from base to the top.
+function toTheBrink(P) {          // the top of the escarpment is a gentle roll: put the finish where the ground really falls away
+  let best = null;
+  for (let r = 0; r <= 900; r += 60) for (let k = 0; k < (r ? 20 : 1); k++) {
+    const a = k / 20 * 6.2832, x = P.rim[0] + Math.sin(a) * r, z = P.rim[1] + Math.cos(a) * r; if (x < 400 || z < 400 || x > SIZE - 400 || z > SIZE - 400) continue;
+    const h = hBase(x, z), g = gradAt(x, z); if (Math.hypot(g.x, g.z) > 0.36 || h < P.rim[2] - 260) continue;
+    let drop = 0; for (let b = 0; b < 6.28; b += 0.3927) { const f = (d) => h - hBase(x + Math.sin(b) * d, z + Math.cos(b) * d), d1 = f(70), d2 = f(220), d3 = f(480); drop = Math.max(drop, d1 * 1.6 + d2 + d3 * 0.7); }
+    const c = drop - r * 0.12 + (h - P.rim[2]) * 0.2; if (!best || c > best.c) best = { c, x, z, h };
+  }
+  if (best) P.rim = [best.x, best.z, hAt(best.x, best.z)];
+}
 function buildRoute() {
+  if (MARS) toTheBrink(meta.pois);
   const P = meta.pois, slope = (x, z) => { const g = gradAt(x, z); return Math.atan(Math.hypot(g.x, g.z)) / DEG; }, env = { h: hBase, slope, wet: (x, z) => waterLevelAt(x, z) > hBase(x, z) + 0.05, trail: () => 0, size: SIZE };
   if (OFF) {
     const step = Math.max(8, SIZE / 2048), hold = (IO ? 44 : MARS ? 36 : 33) - 6;          // the trail is graded for the rover as far as the ground allows
@@ -1919,7 +1950,7 @@ function makeTrail(route) {
     g.putImageData(im, 0, 0); const tex = new THREE.CanvasTexture(cv); tex.wrapT = THREE.RepeatWrapping;
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: MOON ? 0x1a1a1b : IO ? 0x3a2c10 : MARS ? 0x3a1a0c : 0x3b2a18, alphaMap: tex, transparent: true, opacity: OFF ? 0.34 : 0.55, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
-    m.frustumCulled = false; m.renderOrder = 1; scene.add(m);
+    m.frustumCulled = false; m.renderOrder = 1; scene.add(m); wayMesh = m; m.userData.c = m.material.color.clone();
   }
   // fixed ropes: from post to post where the rock between them is steepest
   const all = [...route, { x: POI[3].x, z: POI[3].z }], sticks = [];
@@ -1951,6 +1982,7 @@ function makeTrail(route) {
     scene.add(g); finds.list.push({ id: i, kind, name, text, x: best.x, y, z: best.z, g, r: kind === 'crater' || kind === 'boulder' || kind === 'vent' ? 7 : 5.5 });
   });
 }
+let wayMesh = null;
 function markFind(f, on) { f.g.userData.tip.color.set(on ? 0x5a6a68 : 0x35e0c0); }
 function updateFinds() {
   const p = S.pos;
@@ -2938,6 +2970,8 @@ function updateSky(dt) {
   SU.uView.value.set(camera.aspect, renderer.domElement.height);
   U.uBlow.value = sstep(0.55, 1.05, wg);                                     // loose snow runs over the surface in a gale
   SU.uSpin.value = U.uBlow.value * Math.max(sstep(0.1, 0.4, S.snowAdd), sstep(2850, 3050, camera.position.y));
+  if (wayMesh) wayMesh.material.color.copy(wayMesh.userData.c).multiplyScalar(clamp(Math.max(U.uSunCol.value.y / 3, 0) + 0.02, 0, 1));          // trodden earth, lit like the rest
+  if (banner) { const q = banner.material.uniforms, w = clamp((W.wind - 0.12) / 0.5, 0, 1) * (1 - W.snow), v = U.uWind.value, l = Math.hypot(v.x, v.y) || 1; q.uAmt.value += (w * 0.9 + 0.1 * (1 - W.snow) - q.uAmt.value) * Math.min(1, dt * 0.3); q.uDir.value.set(v.x / l, v.y / l); q.uPhase.value += dt * (0.02 + 0.05 * W.wind); q.uScr.value = renderer.domElement.height; }
   if (sunLight) {
     const vis = sunVisible(S.pos.x, S.pos.y, S.pos.z);
     const mc = U.uMoonCol.value;
@@ -4196,7 +4230,7 @@ async function boot() {
     makeTerrainTextures(); makeTerrain(); makeShadow(); makeSky();
     status('Planting larches');
     await new Promise((r) => setTimeout(r, 0));
-    const nTrees = makeTrees(); makeFar(); makeWater(); makeGrass(); makeFlowers(); makeBoulders(); makeSnow(); makeClimber(); makeYeti(); makeFauna(); makeStars(); if (!OFF) makeWanderers(); makeLamp(); if (SEA) sea = makeSea(THREE, scene, hAt);
+    const nTrees = makeTrees(); makeFar(); makeWater(); makeGrass(); makeFlowers(); makeBoulders(); makeSnow(); makeBanner(); makeClimber(); makeYeti(); makeFauna(); makeStars(); if (!OFF) makeWanderers(); makeLamp(); if (SEA) sea = makeSea(THREE, scene, hAt);
     try { post = makePost(renderer); } catch (e) { post = null; }
     loadOrtho();
     if (!OFF) await fetch('./trails.json').then((r) => (r.ok ? r.json() : [])).then((t) => {       // real footpaths, for the GPS map and the trail

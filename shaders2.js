@@ -154,7 +154,13 @@ void main() {
   // ---- real relief: bedding ledges and jointed blocks. Near the climber the fine mesh carries them as geometry;
   // the same function gives the normal here, so they are lit as steps from much further away.
   vec3 N0 = N;
-  float relA = texture2D(uRelief, uv).r, relF = relA * (1.0 - smoothstep(140.0, 420.0, dist)), relOcc = 0.0, relLip = 0.0, relTall = 0.0;
+  float relA = texture2D(uRelief, uv).r, 
+#ifdef AIRLESS
+    relF = relA * (1.0 - smoothstep(45.0, 170.0, dist)),
+#else
+    relF = relA * (1.0 - smoothstep(140.0, 420.0, dist)),
+#endif
+    relOcc = 0.0, relLip = 0.0, relTall = 0.0;
   // reading the rock: rusty, shattered rock is loose; pale, clean slab has few holds; the dark lines between blocks are cracks to follow
   // Loose rock lies in beds: bands of rotten strata dipping with the rest, a few metres thick and some tens long, more of them in some
   // parts of a face than others. (Looked up by map position alone, each patch smeared into a tall curtain on a wall and the 41 m tile showed.)
@@ -182,11 +188,15 @@ void main() {
   // smooth noise (r, a: two fbm fields) for large-scale variation and soft ground
   vec4 n0 = texture2D(uNoise, p.xz / 4200.0);
   vec4 n1 = texture2D(uNoise, p.xz / 620.0 + 0.37);
-  vec4 s3 = texture2D(uNoise, p.xz / 15.0 + 0.53);
-  vec4 s4 = texture2D(uNoise, p.xz / 2.3);
   // sharp rock detail at three scales
   vec3 tw = pow(abs(N), vec3(3.0)) * vec3(1.0, 0.45, 1.0);
   tw /= tw.x + tw.y + tw.z;
+  // these two were read by map position alone, and on a wall ran down it in streaks: there they are read across the face instead
+  vec4 s3 = texture2D(uNoise, p.xz / 15.0 + 0.53), s4 = texture2D(uNoise, p.xz / 2.3);
+#if !defined(T_FAR)
+  { float wl = smoothstep(0.24, 0.42, 1.0 - N0.y);
+    if (wl > 0.0) { float kx = tw.x / (tw.x + tw.z); s3 = mix(s3, mix(texture2D(uNoise, p.xy / 15.0 + 0.31), texture2D(uNoise, p.zy / 15.0 + 0.67), kx), wl); s4 = mix(s4, mix(texture2D(uNoise, p.xy / 2.3 + 0.11), texture2D(uNoise, p.zy / 2.3 + 0.43), kx), wl); } }
+#endif
   vec3 g2, g3, g4;
   vec3 pr = vec3(p.x * 0.8 - p.z * 0.6, p.y, p.x * 0.6 + p.z * 0.8);     // turned, so the scales do not line up
   vec4 n2 = tri(pr + 11.0, 190.0, tw, g2);
@@ -196,8 +206,8 @@ void main() {
   vec3 g5, g6;
   vec4 n5 = tri(p + 3.7, 0.46, tw, g5);
   vec4 n6 = tri(pr + 1.3, 0.12, tw, g6);
-  float microF = 1.0 - smoothstep(3.0, 16.0, dist), microG = 1.0 - smoothstep(1.2, 6.0, dist);
-  vec3 dgM = g5 * 0.9 * microF + g6 * 0.7 * microG;
+  float microF = 1.0 - smoothstep(5.0, 30.0, dist), microG = 1.0 - smoothstep(1.6, 9.0, dist);
+  vec3 dgM = g5 * 1.15 * microF + g6 * 0.85 * microG;
   float farF = 1.0 - smoothstep(900.0, 3200.0, dist);
   float nearF = 1.0 - smoothstep(30.0, 160.0, dist);
   float midF = 1.0 - smoothstep(300.0, 1800.0, dist);
@@ -270,6 +280,13 @@ void main() {
   rockC = mix(rockC, mix(vec3(0.42, 0.40, 0.07), vec3(0.50, 0.24, 0.05), step(0.5, vn(pr.xz * 0.9))) * (0.7 + 0.6 * n6.r), lich * 0.55);      // map lichen and orange crust
   rockC *= 1.0 - 0.40 * under * steep;
   rockC = mix(rockC, rockC * vec3(1.16, 1.08, 0.94), ledge * steep);
+  { float hi = n4.r * 0.5 + n5.r * 0.32 + n6.r * 0.18, k = (1.0 - smoothstep(18.0, 90.0, dist));          // the stone's own light and dark: quartz veins, iron stains, and dirt in the hollows
+    rockC *= mix(1.0, 0.58 + 0.86 * smoothstep(0.22, 0.78, hi), 0.75 * k);
+    rockC = mix(rockC, rockC * vec3(1.28, 0.98, 0.74), smoothstep(0.56, 0.74, s4.r) * 0.40 * k);
+#ifndef OFFW
+    float vein = 1.0 - smoothstep(0.0, 0.020, abs(s3.a - 0.5 + (n4.r - 0.5) * 0.05)); rockC = mix(rockC, vec3(0.56, 0.54, 0.50), vein * 0.50 * k * smoothstep(0.45, 0.62, n1.b));
+#endif
+  }
   rockC *= 1.0 + 0.22 * relLip;                           // worn, paler edges
   float loose = looseQ * smoothstep(0.17, 0.22, slope);          // rubble bands: holds break here
   rockC = mix(rockC, vec3(0.46, 0.34, 0.19) * (0.65 + 0.6 * n4.r), loose * 0.6);
@@ -296,6 +313,9 @@ void main() {
   if (stF > 0.004) {
     vec2 toSun = uLight.xz / max(length(uLight.xz), 0.05);
     float sunK = shd * smoothstep(0.02, 0.2, uLight.y) * smoothstep(0.0, 0.5, dot(uSunCol, vec3(0.33)));
+#ifdef AIRLESS
+    sunK *= 1.0 - 0.8 * smoothstep(14.0, 60.0, dist);          // far stones keep their tone and lose their pinprick shadows
+#endif
     vec3 grit = screeC * vec3(0.70, 0.66, 0.60) * (0.60 + 0.80 * n5.r) * (0.85 + 0.30 * n6.r);         // grit and earth between the stones
     vec3 st = mix(screeC * (0.86 + 0.28 * n5.r), grit, 1.0 - smoothstep(8.0, 40.0, dist));
     // each size on its own turned and gently bent grid, so no rows show and the sizes do not line up with each other
@@ -365,7 +385,7 @@ void main() {
     ph = max(mix(vec3(pl), ph, 1.55), 0.0) * 0.50;
 #endif
     vec3 pa = ph * mix(1.0, rel, detF * 0.9);
-    pa = mix(pa, alb * (0.6 + 0.4 * clamp(pl * 0.50 / max(meanL, 0.03), 0.5, 2.0)), 0.35 * microF + 0.30 * stretch);      // within arm's reach the stone itself shows
+    pa = mix(pa, alb * (0.6 + 0.4 * clamp(pl * 0.50 / max(meanL, 0.03), 0.5, 2.0)), 0.40 * microF + 0.45 * stretch);      // within arm's reach the stone itself shows
     float edge = min(min(ouv.x, ouv.y), min(1.0 - ouv.x, 1.0 - ouv.y));
     alb = mix(alb, pa, uOrthoOn * (1.0 - psnow) * (1.0 - water) * smoothstep(0.0, 0.035, edge));
   }
@@ -429,8 +449,8 @@ void main() {
   vec2 wq = vec2(dot(p.xz, vec2(0.95, 0.31)), dot(p.xz, vec2(-0.31, 0.95)));
   wq += (vec2(vn(p.xz / 7.0 + 13.0), vn(p.xz / 5.0 + 71.0)) - 0.5) * vec2(5.0, 1.6);          // the ridges wander: no two alike, no ruled lines
   vec4 sg = texture2D(uNoise, wq / vec2(9.0, 1.9));
-  float sastF = (1.0 - smoothstep(25.0, 140.0, dist)) * smoothstep(0.30, 0.62, vn(p.xz / 13.0 + 5.0)) * (1.0 - smoothstep(0.06, 0.16, slope));          // in patches where the wind scours, and not on steep ground
-  vec3 dgSn = (vec3(0.95, 0.0, 0.31) * (sg.g - 0.5) * 0.2 + vec3(-0.31, 0.0, 0.95) * (sg.b - 0.5)) * sastF * 0.9;
+  float sastF = (1.0 - smoothstep(25.0, 140.0, dist)) * smoothstep(0.18, 0.52, vn(p.xz / 13.0 + 5.0)) * (1.0 - smoothstep(0.10, 0.24, slope));          // in patches where the wind scours, and not on steep ground
+  vec3 dgSn = (vec3(0.95, 0.0, 0.31) * (sg.g - 0.5) * 0.2 + vec3(-0.31, 0.0, 0.95) * (sg.b - 0.5)) * sastF * 1.25;
   vec3 snowC = mix(vec3(0.82, 0.85, 0.91), vec3(0.46, 0.68, 0.82), ice * 0.8);
   snowC *= mix(vec3(1.0), vec3(0.74, 0.80, 0.90), sastF * (1.0 - smoothstep(0.28, 0.60, sg.r)));          // the troughs lie in blue shade
   snowC = mix(snowC, vec3(0.66, 0.76, 0.88), (1.0 - smoothstep(0.50, 0.64, snowM)) * 0.5 * (1.0 - smoothstep(80.0, 300.0, dist)));      // thin and wet at the edge of a patch
@@ -483,7 +503,7 @@ void main() {
   vec4 sd = texture2D(uNoise, p.xz / 73.0 + 0.19);
   vec3 dgDr = (vec3(s3.g - 0.5, 0.0, s3.b - 0.5) * 0.85 * (1.0 - smoothstep(120.0, 500.0, dist)) + vec3(sd.g - 0.5, 0.0, sd.b - 0.5) * 1.1 * (1.0 - smoothstep(600.0, 1800.0, dist))) * snow;          // drifts and hollows a few metres across, and wind-laid waves some tens of metres long: what gives a snowfield its shape          // snow drapes the steps it covers
   vec3 Nd = normalize(Ns + mix(dgS * mix(0.9, 0.55, grass) * (1.0 - 0.75 * snow), (dgR + dgM) * 1.7 * (1.0 - 0.62 * slabV), rb) + dgM * 0.6 * (1.0 - rb) * (1.0 - grass) * (1.0 - snow) + vec3(0.0, (ledge * 0.9 - under * 0.6) * steep * rock * (1.0 - snow), 0.0) + dgSn * snow * 1.5 + dgDr + dgFp);
-  float cav = mix(1.0, 0.70 + 0.30 * (1.0 - crack), rock * (1.0 - snow)) * (1.0 - 0.5 * relOcc * (1.0 - 0.8 * snow)) * (1.0 - 0.45 * jointV) * (1.0 - 0.30 * fpOcc);       // crevices and the corners under steps hold less light
+  float cav = mix(1.0, 0.56 + 0.44 * (1.0 - crack), rock * (1.0 - snow)) * (1.0 - 0.5 * relOcc * (1.0 - 0.8 * snow)) * (1.0 - 0.45 * jointV) * (1.0 - 0.30 * fpOcc);       // crevices and the corners under steps hold less light
 
   // ---- lighting
   float wrap = 0.12 * snow;
@@ -498,23 +518,23 @@ void main() {
   // as the sun's: taken off the sun alone, a slope facing the sun and one turned from it came out nearly the same white, and shade on snow
   // stayed pale. At night the eye opens again, so the moon and the lamp are left as they are.
   float stop = mix(1.0, SNOW_STOP, snow * smoothstep(-0.05, 0.22, uSun.y));
-  vec3 col = alb * ((uSunCol * dif * shd + amb + bounce) * stop + nightLight(p, Nd, shd));
+  vec3 col = alb * ((uSunCol * dif * shd + amb + bounce) * stop + nightLight(p, Nd, shd) + alpenglow(p, Nd) * mix(1.0, 0.8, snow));
   vec3 Hh = normalize(uSun - V);
   float sp = pow(max(dot(Nd, Hh), 0.0), mix(22.0, 70.0, ice));
   col += uSunCol * sp * shd * snow * (0.10 + 0.25 * ice);
   // glitter: single crystals that happen to face you flash, and others take over as you move
 #if !defined(T_MID) && !defined(T_FAR)
-  if (snow > 0.2 && dist < 45.0) {
+  if (snow > 0.2 && dist < 80.0) {
     float gl = 0.0, ph = dot(V, vec3(31.0, 23.0, 17.0));
     for (int i = 0; i < 3; i++) {
       float cs = i == 0 ? 300.0 : i == 1 ? 90.0 : 26.0;
-      float fd = i == 0 ? 1.0 - smoothstep(1.2, 3.0, dist) : i == 1 ? smoothstep(1.2, 3.0, dist) * (1.0 - smoothstep(6.0, 11.0, dist)) : smoothstep(6.0, 11.0, dist) * (1.0 - smoothstep(22.0, 45.0, dist));
+      float fd = i == 0 ? 1.0 - smoothstep(1.2, 3.0, dist) : i == 1 ? smoothstep(1.2, 3.0, dist) * (1.0 - smoothstep(6.0, 11.0, dist)) : smoothstep(6.0, 11.0, dist) * (1.0 - smoothstep(36.0, 80.0, dist));
       vec2 gp = p.xz * cs;
       float hh = h21(floor(gp) + float(i) * 37.0);
       float spot = 1.0 - smoothstep(0.08, 0.26, length(fract(gp) - 0.5 - (vec2(fract(hh * 91.0), fract(hh * 47.0)) - 0.5) * 0.4));
       gl += step(0.972, hh) * spot * pow(max(sin(hh * 4000.0 + ph * (1.0 + float(i))), 0.0), 5.0) * fd;
     }
-    col += uSunCol * gl * shd * snow * (1.0 - ice) * 1.3 * smoothstep(0.05, 0.35, dot(Nd, uSun));
+    col += uSunCol * gl * shd * snow * (1.0 - ice) * mix(3.2, 1.5, smoothstep(0.12, 0.6, uSun.y)) * smoothstep(0.02, 0.25, dot(Nd, uSun));
   }
 #endif
 
@@ -828,7 +848,7 @@ void main() {
     alb *= 1.0 - 0.6 * lm;
   }
 #endif
-  vec3 col = alb * (uSunCol * dif * shd + amb + bounce + uMoonCol * max(dot(N, uMoon.xyz), 0.0));
+  vec3 col = alb * (uSunCol * dif * shd + amb + bounce + uMoonCol * max(dot(N, uMoon.xyz), 0.0) + alpenglow(p, N));
 #ifdef IO
   col += vec3(1.0, 0.32, 0.06) * glow * (0.04 + 0.96 * uNightGlow) * 2.2;
 #endif
@@ -1079,6 +1099,56 @@ void main() {
   col += pane * vec3(1.0, 0.62, 0.26) * (2.6 * night + 0.5 * uStorm * (1.0 - night));
   col = applyFog(col, cameraPosition, V, dist);
   gl_FragColor = vec4(col, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
+// ───────────── the lights of the valley after dark ─────────────
+export const TOWN_VS = COMMON + /* glsl */ `
+attribute vec3 aK;          // brightness, a random number, 1: a white street lamp
+uniform float uPx;
+varying vec3 vC;
+void main() {
+  vec4 mv = viewMatrix * vec4(position, 1.0); float d = length(mv.xyz);
+  float on = 1.0 - smoothstep(-0.10 - 0.06 * aK.y, 0.01 - 0.06 * aK.y, uSun.y);          // they come on one after another as it gets dark
+  float od = uFog.x * exp(-uFog.y * cameraPosition.y) * d * 0.35, tw = 0.86 + 0.14 * sin(uTime * (2.0 + 5.0 * aK.y) + aK.y * 60.0);
+  vC = mix(vec3(1.0, 0.62, 0.28), vec3(0.86, 0.93, 1.0), aK.z) * aK.x * on * tw * exp(-od) * (1.0 - uStorm) * 2.4;
+  gl_PointSize = clamp(9000.0 / d, 1.3, 5.0) * (0.7 + 0.8 * aK.x) * uPx;
+  gl_Position = on > 0.0 ? projectionMatrix * mv : vec4(2.0, 2.0, 2.0, 1.0);
+}
+`;
+export const TOWN_FS = /* glsl */ `
+varying vec3 vC;
+void main() { vec2 q = gl_PointCoord - 0.5; float r = dot(q, q) * 4.0; gl_FragColor = vec4(vC * exp(-r * 3.0) * smoothstep(1.0, 0.5, r), 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+// ───────────── the banner cloud off the summit ─────────────
+export const BANNER_VS = COMMON + /* glsl */ `
+attribute vec4 aS;
+uniform vec3 uTop; uniform vec2 uDir; uniform float uAmt, uPhase, uScr;
+varying vec4 vC; varying float vR;
+void main() {
+  float u = fract(aS.x + uPhase * (0.7 + 0.6 * aS.y)), L = 260.0 + 1250.0 * uAmt, x = u * L, w = 10.0 + x * 0.17;
+  vec2 side = vec2(-uDir.y, uDir.x);
+  float wob = sin(x * 0.012 - uTime * 0.35 + aS.z * 2.0) * w * 0.35;
+  vec3 p = uTop + vec3(uDir.x * x + side.x * ((aS.z - 0.5) * w * 1.7 + wob), -26.0 + (aS.w - 0.30) * w * 1.1 + x * 0.035, uDir.y * x + side.y * ((aS.z - 0.5) * w * 1.7 + wob));
+  vec4 mv = viewMatrix * vec4(p, 1.0); float d = length(mv.xyz), size = (26.0 + x * 0.20) * (0.7 + 0.6 * aS.y);
+  float a = smoothstep(0.0, 0.05, u) * pow(1.0 - u, 1.4) * uAmt * 0.17 * smoothstep(40.0, 260.0, d) * (1.0 - uStorm);
+  float fwd = pow(max(dot(normalize(p - cameraPosition), uSun), 0.0), 6.0);
+  vec3 lit = uSunCol * (0.24 + 0.55 * fwd) + skyBase(vec3(0.0, 1.0, 0.0)) * 0.9 + alpenglow(p, vec3(normalize(uSun.xz + vec2(1e-5)).x, 0.0, normalize(uSun.xz + vec2(1e-5)).y)) * 0.8 + uMoonCol * 0.5;
+  vC = vec4(applyFog(lit, cameraPosition, normalize(p - cameraPosition), d), a); vR = aS.y * 6.28;
+  gl_PointSize = min(size * projectionMatrix[1][1] * uScr * 0.5 / d, 420.0);
+  gl_Position = a > 0.002 ? projectionMatrix * mv : vec4(2.0, 2.0, 2.0, 1.0);
+}
+`;
+export const BANNER_FS = COMMON + /* glsl */ `
+varying vec4 vC; varying float vR;
+void main() { vec2 q = gl_PointCoord - 0.5; float r = length(q) * 2.0, n = texture2D(uNoise, mat2(cos(vR), sin(vR), -sin(vR), cos(vR)) * q * 0.22 + vR).r;
+  float a = vC.a * smoothstep(1.0, 0.15, r + (n - 0.5) * 0.9); if (a < 0.003) discard;
+  gl_FragColor = vec4(vC.rgb, a);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }

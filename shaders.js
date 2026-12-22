@@ -150,6 +150,13 @@ vec3 skyBase(vec3 rd) {
   hor = mix(hor, warm * 0.95, glow * 0.78);
   vec3 col = mix(hor, zen, pow(mu, 0.42));
   col += uSunCol * (0.012 * pow(cs, 6.0) + 0.05 * pow(cs, 48.0));
+  float tw = smoothstep(-0.17, -0.05, uSun.y) * (1.0 - smoothstep(0.03, 0.15, uSun.y));
+  if (tw > 0.0) {
+    float opp = smoothstep(-0.25, 0.75, -dot(normalize(rd.xz + vec2(1e-5)), normalize(uSun.xz + vec2(1e-5)))), top = 0.035 + clamp(-uSun.y, 0.0, 0.2) * 1.1;
+    float above = smoothstep(top - 0.030, top + 0.045, rd.y), belt = above * exp(-max(rd.y - top - 0.05, 0.0) / 0.10);
+    col = mix(col, col * vec3(0.62, 0.72, 0.92), (1.0 - above) * opp * tw * 0.85);
+    col += vec3(0.30, 0.115, 0.150) * belt * opp * tw * (0.45 + 0.55 * day);
+  }
   vec3 grey = vec3(0.50, 0.54, 0.60) * (0.10 + 0.90 * day);
   return mix(col, grey, uStorm * 0.93);
 #endif
@@ -187,7 +194,27 @@ vec3 applyFog(vec3 col, vec3 ro, vec3 rd, float d) {
   float od = uFog.x * exp(-uFog.y * ro.y) * integ;
   float f = 1.0 - exp(-od);
   vec3 fd = normalize(vec3(rd.x, max(rd.y, 0.0) * 0.35 + 0.03, rd.z));
-  return mix(col, skyBase(fd), f);
+  col = mix(col, skyBase(fd), f);
+#ifndef OFFW
+  // haze lying in the valleys: thickest when the sun is low, and lit up when you look towards it
+  float lowS = (1.0 - smoothstep(0.10, 0.55, uSun.y)) * smoothstep(-0.16, 0.02, uSun.y), hk = rd.y / 320.0;
+  float hz = (0.00007 + 0.00034 * lowS) * exp(-(ro.y - 1750.0) / 320.0) * (abs(hk) < 1e-6 ? d : (1.0 - exp(-d * hk)) / hk);
+  vec3 hc = skyBase(normalize(vec3(rd.x, 0.06, rd.z))) * 0.92 + uSunCol * 0.16 * pow(max(dot(rd, uSun), 0.0), 5.0);
+  col = mix(col, hc, (1.0 - exp(-hz)) * 0.88 * (1.0 - uStorm));
+#endif
+  return col;
+}
+// Alpenglow: with the sun just under the horizon the highest ground still catches its last red light, and the edge of the Earth's shadow climbs the mountain.
+vec3 alpenglow(vec3 p, vec3 N) {
+#ifdef OFFW
+  return vec3(0.0);
+#else
+  float a = smoothstep(-0.115, -0.045, uSun.y) * (1.0 - smoothstep(0.015, 0.11, uSun.y)); if (a <= 0.0) return vec3(0.0);
+  float edge = mix(4650.0, 2100.0, smoothstep(-0.10, 0.005, uSun.y));
+  vec2 s = normalize(uSun.xz + vec2(1e-5));
+  float face = 0.30 + 0.70 * clamp(dot(N.xz, s) * 1.5 + 0.15, 0.0, 1.0);
+  return mix(vec3(1.0, 0.30, 0.24), vec3(1.0, 0.46, 0.26), smoothstep(-0.07, 0.03, uSun.y)) * 0.95 * a * face * smoothstep(edge - 350.0, edge + 450.0, p.y) * (1.0 - uStorm);
+#endif
 }
 `;
 
