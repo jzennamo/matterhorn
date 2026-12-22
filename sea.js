@@ -235,14 +235,26 @@ export function makeSea(THREE, scene, hAt) {
   // ---- bioluminescence: blue sparks where you stir the water (your boots, your thrusters), and flashes from animals you touch
   const NSP = 360, spP = new Float32Array(NSP * 3), spC = new Float32Array(NSP * 3), spL = new Float32Array(NSP), spV = new Float32Array(NSP * 3);
   const spGeo = new THREE.BufferGeometry(); spGeo.setAttribute('position', new THREE.BufferAttribute(spP, 3)); spGeo.setAttribute('color', new THREE.BufferAttribute(spC, 3));
-  const sparks = new THREE.Points(spGeo, new THREE.PointsMaterial({ size: 0.035, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+  const sparks = new THREE.Points(spGeo, new THREE.PointsMaterial({ size: 0.055, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
   sparks.frustumCulled = false; scene.add(sparks);
   let spI = 0, spAcc = 0;
   function spark(x, y, z, k = 1) { const i = spI++ % NSP; spP[i * 3] = x; spP[i * 3 + 1] = y; spP[i * 3 + 2] = z; spL[i] = (0.5 + rnd() * 1.1) * k; spV[i * 3] = (rnd() - 0.5) * 0.15; spV[i * 3 + 1] = 0.02 + rnd() * 0.08; spV[i * 3 + 2] = (rnd() - 0.5) * 0.15; }
 
   let bait = [];
   let first = true; const lastC = { x: 1e9, z: 1e9 };
-  function update(dt, t, c, stir) {
+  // small lights on the mud, in drifts: seen only once your own lamp is out
+  const NG = 900, gP = new Float32Array(NG * 3), gC = new Float32Array(NG * 3), gK = new Float32Array(NG), gGeo = new THREE.BufferGeometry(); let gx = 1e9, gz = 1e9, dark = 0;
+  gGeo.setAttribute('position', new THREE.BufferAttribute(gP, 3)); gGeo.setAttribute('color', new THREE.BufferAttribute(gC, 3));
+  const embers = new THREE.Points(gGeo, new THREE.PointsMaterial({ size: 0.13, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, map: (() => { const cv = document.createElement('canvas'); cv.width = cv.height = 32; const g = cv.getContext('2d'), q = g.createRadialGradient(16, 16, 0, 16, 16, 16); q.addColorStop(0, '#fff'); q.addColorStop(0.25, 'rgba(255,255,255,.55)'); q.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = q; g.fillRect(0, 0, 32, 32); return new THREE.CanvasTexture(cv); })() }));
+  embers.frustumCulled = false; embers.visible = false; scene.add(embers);
+  const hash = (a, b, c) => { const v = Math.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453; return v - Math.floor(v); };
+  function sowEmbers(c) {          // the same lights in the same places, whichever way you come
+    gx = c.x; gz = c.z; let n = 0; const S = 8, R = 6, ci = Math.floor(c.x / S), cj = Math.floor(c.z / S);
+    for (let j = -R; j <= R; j++) for (let i = -R; i <= R; i++) { const a = ci + i, b = cj + j, m = Math.floor(Math.pow(hash(a, b, 1), 2.6) * 26); const ox = hash(a, b, 2) * S, oz = hash(a, b, 3) * S;
+      for (let k = 0; k < m && n < NG; k++) { const x = a * S + ox + (hash(a, b, k + 10) - 0.5) * 7, z = b * S + oz + (hash(a, b, k + 50) - 0.5) * 7; gP[n * 3] = x; gP[n * 3 + 1] = hAt(x, z) + 0.05 + 0.25 * Math.pow(hash(a, b, k + 90), 4); gP[n * 3 + 2] = z; gK[n] = hash(a, b, k + 130); n++; } }
+    gGeo.setDrawRange(0, n); gGeo.attributes.position.needsUpdate = true;
+  }
+  function update(dt, t, c, stir, lampOff = false) {
     uT.value = t; dt = Math.min(dt, 0.1);
     if (Math.hypot(c.x - lastC.x, c.z - lastC.z) > 15) { first = true; for (const sp of SP) for (const a of sp.a) { a.on = false; a.retry = 0; } }          // jumped somewhere new: fill the whole ring at once
     lastC.x = c.x; lastC.z = c.z;
@@ -286,6 +298,16 @@ export function makeSea(THREE, scene, hAt) {
     const cs = SP.find((s) => s.name === 'comb jelly'); if (cs.gmesh) cs.gmesh.material.color.setScalar(0.45 + 0.35 * Math.sin(t * 3.0));
     let jf = 0; for (const a of jellySp.a) if (a.on) jf = Math.max(jf, a.flash || 0, 1 - clamp(Math.hypot(a.x - c.x, a.y - c.y - 1, a.z - c.z) / 3, 0, 1));
     jellySp.mat.emissive.setRGB(0.13 + 0.15 * jf, 0.03 + 0.25 * jf, 0.05 + 0.9 * jf);
+    // with the lamp out, your eyes find what the lamp drowned: most things down here carry a little light of their own
+    dark += ((lampOff ? 1 : 0) - dark) * Math.min(1, dt * 0.5);
+    for (const sp of SP) { if (sp === jellySp || !sp.mat || !sp.mat.emissive) continue; let f = 0; for (const a of sp.a || []) if (a.on) f = Math.max(f, a.flash || 0); const k = dark * (0.34 + 0.16 * Math.sin(t * 0.9 + sp.n) + 0.60 * f); sp.mat.emissive.setRGB(0.10 * k, 0.75 * k, 1.0 * k); }
+    if (dark > 0.4 && rnd() < dt * 1.6) { const a = rnd() * TAU, r = 4 + rnd() * 16, n = 12 + rnd() * 26, x = c.x + Math.cos(a) * r, z = c.z + Math.sin(a) * r, y = Math.max(hAt(x, z) + 0.4, c.y + rnd() * 7 - 1); for (let k = 0; k < n; k++) spark(x + (rnd() - 0.5) * 1.6, y + (rnd() - 0.5) * 1.2, z + (rnd() - 0.5) * 1.6, 1.3); }          // something out there flashes back
+    embers.visible = dark > 0.02;
+    if (embers.visible) {
+      if (Math.hypot(c.x - gx, c.z - gz) > 8) sowEmbers(c);
+      for (let i = 0; i < gGeo.drawRange.count; i++) { const d = Math.hypot(gP[i * 3] - c.x, gP[i * 3 + 2] - c.z), near = d < 2.5 ? 1.6 : 1, k = dark * near * Math.exp(-d * 0.045) * (0.30 + 0.70 * Math.pow(0.5 + 0.5 * Math.sin(t * (0.5 + gK[i]) + gK[i] * 40), 2)); gC[i * 3] = 0.10 * k; gC[i * 3 + 1] = (0.55 + 0.35 * gK[i]) * k; gC[i * 3 + 2] = (1.0 - 0.35 * gK[i]) * k; }
+      gGeo.attributes.color.needsUpdate = true;
+    }
     // sparks: a few with every step, a stream from the thrusters
     spAcc += dt * (stir === 2 ? 70 : stir === 1 ? 14 : 0);
     while (spAcc >= 1) { spAcc -= 1; spark(c.x + (rnd() - 0.5) * 0.9, c.y + rnd() * (stir === 2 ? 0.6 : 0.3), c.z + (rnd() - 0.5) * 0.9, stir === 2 ? 1.2 : 1); }
@@ -399,7 +421,7 @@ export function makeWrecks(THREE, scene, hAt, route, U) {
     for (const s of [-1, 1]) parts.push(part(new THREE.SphereGeometry(0.6, 10, 6), bone, mul(T(s * 1.6, 0.08, 3.0), RY(s * 0.4), S3(0.8, 0.07, 1)), 0.2));          // shoulder blades
     // bacterial mats round it, where the mud is rich with what the whale left
     for (let k = 0; k < 14; k++) parts.push(part(new THREE.CircleGeometry(0.4 + rnd() * 0.9, 12), [0.86, 0.84, 0.70], mul(T((rnd() - 0.5) * 5, 0.03, 4 - rnd() * 11), RX(-Math.PI / 2)), 0.25));
-    const p = site(-9700, 26, 0.12), m = new THREE.Mesh(merge(parts), mat({ rough: 0.9 }));
+    const p = site(-10700, 24, 0.12), m = new THREE.Mesh(merge(parts), mat({ rough: 0.9 }));
     p.y -= 0.12; seat(m, p, 14);
     sites.push({ name: 'Whale skeleton', x: p.x, z: p.z, r: 14, bait: true, info: 'A whale skeleton (made up for the game). Dead whales do sink, and feed the animals of the deep for decades; none has been found this deep yet' });
   }
@@ -439,9 +461,13 @@ export function makeWrecks(THREE, scene, hAt, route, U) {
     parts.push(part(new THREE.CylinderGeometry(0.14, 0.14, 6, 8), rust, mul(T(4.5, 0.3, -6), RZ(Math.PI / 2 - 0.1), RY(0.3)), 0.3));      // and its top, on the bottom beside her
     for (let k = 0; k < 26; k++) parts.push(part(new THREE.ConeGeometry(0.05 + rnd() * 0.08, 0.4 + rnd() * 0.8, 5), [0.45, 0.22, 0.10], mul(T((rnd() < 0.5 ? -1 : 1) * (B - 0.1), D - 0.3 - rnd() * 0.6, (rnd() - 0.5) * L * 0.8), RX(Math.PI)), 0.3));   // rusticles
     for (let k = 0; k < 9; k++) parts.push(part(new THREE.BoxGeometry(0.8 + rnd(), 0.6 + rnd() * 0.6, 0.8 + rnd()), [0.22, 0.17, 0.12], mul(T((rnd() < 0.5 ? -1 : 1) * (B + 2 + rnd() * 6), 0.2, (rnd() - 0.5) * L), RY(rnd() * 3)), 0.4));   // spilled cargo
-    const p = site(-7450, 45, 0.12); p.roll = 0.17;
+    const p = site(-8900, 42, 0.12); p.roll = 0.17;
     const m = new THREE.Mesh(merge(parts), mat({ rough: 0.75, metal: 0.25, side: THREE.DoubleSide }));
     p.y -= 1.6; seat(m, p, L);
+    // what grows on her glows: enough to make out the shape of a ship from the edge of the lamp
+    { const g = new THREE.SphereGeometry(0.16, 8, 6), gm = new THREE.MeshBasicMaterial({ color: 0x4fd8c8, fog: false }), im = new THREE.InstancedMesh(g, gm, 90), o = new THREE.Object3D();
+      for (let k = 0; k < 90; k++) { const v = (k / 89 - 0.5) * L, side = k % 3; o.position.set(side === 2 ? 0 : (side ? 1 : -1) * B * Math.sqrt(Math.max(0.05, 1 - Math.pow(2 * v / L, 4))), side === 2 ? D + 0.4 + (Math.abs(v - 14 * Math.sign(1)) < 1 ? 6 : 0) : D + 0.1, v); o.scale.setScalar(0.5 + rnd()); o.updateMatrix(); im.setMatrixAt(k, o.matrix); }
+      im.frustumCulled = false; m.add(im); const l1 = new THREE.PointLight(0x58d8c8, 60, 30, 1.6); l1.position.set(B + 5, D + 5, 8); m.add(l1); }
     solids.push({ x: p.x, z: p.z, yaw: p.yaw, hw: B + 0.4, hl: L / 2 + 0.4, top: p.y + D + 1.6 });
     sites.push({ name: 'Shipwreck', x: p.x, z: p.z, r: 40, bait: true, info: 'A shipwreck (made up for the game). The deepest wreck yet found, the destroyer USS Samuel B. Roberts, lies at 6 865 m in the Philippine Trench, a little higher than here' });
   }

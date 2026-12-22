@@ -32,8 +32,8 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: var(--night)
 .num { font-family: var(--display); font-variant-numeric: tabular-nums; }
 
 /* ── title ── */
-#title { position: fixed; inset: 0; display: flex; align-items: flex-end; padding: 16px; background: linear-gradient(180deg, rgba(11,16,22,0) 35%, rgba(11,16,22,0.78) 100%); transition: opacity .6s; }
-#title .col { display: flex; flex-direction: column; gap: 14px; max-width: 540px; padding: 8px 8px 20px; }
+#title { position: fixed; inset: 0; display: flex; align-items: flex-start; overflow-y: auto; padding: 16px; background: linear-gradient(90deg, rgba(11,16,22,.55) 0, rgba(11,16,22,.30) 30%, rgba(11,16,22,0) 58%), linear-gradient(180deg, rgba(11,16,22,0) 35%, rgba(11,16,22,0.78) 100%); transition: opacity .6s; }
+#title .col { display: flex; flex-direction: column; gap: 14px; max-width: 540px; padding: 8px 8px 20px; margin-top: auto; }
 #title .eyebrow { font-family: var(--display); font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--wander); font-size: 15px; }
 #title h1 { font-family: var(--display); font-weight: 700; font-size: clamp(56px, 11vw, 112px); line-height: .86; margin: 0; letter-spacing: -.01em; text-wrap: balance; }
 #title p { margin: 0; color: var(--ink); max-width: 46ch; }
@@ -58,6 +58,7 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: var(--night)
 .mbtn.on { background: var(--wander); border-color: var(--wander); color: #15130a; }
 .mbtn:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
 #modeNote { flex-basis: 100%; color: var(--muted); font: 400 14px/1.35 var(--body, inherit); letter-spacing: 0; text-transform: none; }
+@media (max-height: 700px) { #title .col { gap: 9px; } #title h1 { font-size: clamp(40px, 9vw, 60px); } }
 body.playing #title { opacity: 0; pointer-events: none; }
 
 /* ── HUD ── */
@@ -86,6 +87,7 @@ body.nohud #hud > *:not(#toast) { visibility: hidden; }
 #stamCap { position: absolute; right: 0; top: 0; height: 100%; width: 0; background: repeating-linear-gradient(135deg, rgba(255,255,255,.5) 0 2px, rgba(11,16,22,.55) 2px 5px); transition: width .4s linear; }
 .bar i { display: block; height: 100%; transform-origin: left; background: var(--wander); transition: transform .12s linear; }
 #hp { background: var(--berg); }
+.gauges { display: flex; flex-direction: column; gap: 8px; align-self: flex-start; padding: 9px 12px; border-radius: 3px; background: rgba(11,16,22,.46); } /* readable on snow */
 #stamBox.low i { background: #ff7a1a; }
 .kit { display: flex; gap: 14px; align-items: baseline; font: 600 16px var(--display); letter-spacing: .05em; text-transform: uppercase; color: var(--ink); text-shadow: 0 1px 3px rgba(0,0,0,.9), 0 0 8px rgba(0,0,0,.5); }
 .kit b { color: var(--ink); font-size: 20px; font-variant-numeric: tabular-nums; }
@@ -102,7 +104,17 @@ body.nohud #hud > *:not(#toast) { visibility: hidden; }
 
 #tags { position: absolute; inset: 0; overflow: hidden; }
 /* first person: the waypoint tags and the position readout go away; the GPS has them */
-body.fp #tags .tag:not(.yeti), body.fp .tl, body.fp #fps { display: none; }
+body.fp #tags .tag:not(.yeti), body.fp #fps, body.fp #coords { display: none; }
+body.fp #alt { font-size: 34px; } body.fp #place { font-size: 17px; }
+#next, #found { font: 600 15px var(--display); letter-spacing: .03em; text-shadow: 0 1px 3px rgba(0,0,0,.9), 0 0 8px rgba(0,0,0,.6); } #found { color: #7fe9d6; } #found:empty { display: none; }
+body.nohud .tl { visibility: hidden; }
+#roped.far { color: #ff8a5c; } #stance.bad { color: #ff5a4a; animation: cold 1s steps(2) infinite; } @keyframes cold { 50% { opacity: .35; } }
+#blip { position: absolute; left: 0; top: 0; opacity: 0; color: #8cffe6; font: 600 14px var(--display); text-shadow: 0 0 6px rgba(80,255,220,.8); } #blip i { position: absolute; left: -17px; top: -17px; width: 34px; height: 34px; border: 2px solid #8cffe6; border-radius: 50%; box-shadow: 0 0 10px rgba(80,255,220,.6); } #blip span { position: absolute; left: 22px; top: -9px; white-space: nowrap; }
+#blipEdge { position: absolute; left: 0; top: 0; opacity: 0; width: 0; height: 0; } #blipEdge::before { content: ""; position: absolute; left: -9px; top: -10px; border: 10px solid transparent; border-left: 18px solid #8cffe6; }
+#find { position: absolute; left: 16px; top: 132px; transform: translateX(-14px); width: min(300px, calc(100% - 32px)); background: rgba(11,16,22,.82); border-left: 4px solid #35e0c0; border-radius: 3px; padding: 12px 16px; opacity: 0; transition: opacity .35s, transform .35s; }
+#find.on { opacity: 1; transform: none; }
+#find b { display: block; font: 700 22px/1.1 var(--display); margin-bottom: 4px; } #find p { margin: 0 0 6px; font-size: 14.5px; line-height: 1.38; } #find span { font: 600 14px var(--display); letter-spacing: .03em; color: #7fe9d6; }
+@media (pointer: coarse) { #find { top: 150px; } }
 /* GPS handheld */
 #gps { position: absolute; right: 18px; bottom: 18px; width: min(330px, 46vw); padding: 14px 12px 10px; border-radius: 22px 22px 26px 26px; background: linear-gradient(165deg, #30363b, #14171a 70%); border: 2px solid #0a0c0d; box-shadow: 0 0 0 3px #e06a0b, 0 18px 40px rgba(0,0,0,.55); color: #e9ecee; pointer-events: auto; transform: translateY(calc(100% + 60px)) rotate(7deg); transition: transform .34s cubic-bezier(.2,.8,.2,1); }
 body.gps #gps { transform: rotate(-1.5deg); }
@@ -126,7 +138,7 @@ body.gps #keys { display: none; }
 body.suit.gps #visor { opacity: 1; }
 body.suit.gps.fp #visor::before { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse 118% 108% at 50% 42%, transparent 64%, rgba(255,214,150,.07) 78%, rgba(25,16,8,.62) 100%); }
 body.suit.gps.fp #visor::after { content: ""; position: absolute; left: 8%; right: 8%; top: 2.5%; height: 46%; border-radius: 50% 50% 0 0 / 100% 100% 0 0; border-top: 2px solid rgba(255,255,255,.10); }
-#vTape { position: absolute; left: 50%; top: 58px; width: 520px; max-width: 70vw; margin-left: min(-260px, -35vw); height: auto; }
+#vTape { position: absolute; left: 50%; top: 58px; width: min(520px, 44vw); transform: translateX(-50%); height: auto; }
 #vRead { position: absolute; left: 0; right: 0; bottom: 22px; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 13px; }
 #vRead b { color: #ffc070; text-shadow: 0 0 6px rgba(255,150,40,.6), 0 0 1px #000; font-size: 15px; }
 #vRead span { opacity: .8; text-transform: none; }
@@ -156,7 +168,8 @@ body.suit #gps .gBtns button { background: rgba(20,60,55,.35); border-color: rgb
 .tag.yeti::after { border-top-color: #ff5a5a; }
 .tag::after { content: ""; display: block; width: 0; height: 0; margin: 4px auto 0; border: 6px solid transparent; border-top-color: var(--wander); border-bottom: 0; }
 
-#toast { position: absolute; left: 50%; bottom: 32%; transform: translate(-50%, 8px); max-width: min(520px, calc(100% - 32px)); text-align: center; font: 600 19px/1.2 var(--display); letter-spacing: .02em; background: var(--plate); padding: 9px 16px; border-left: 4px solid var(--wander); opacity: 0; transition: opacity .3s, transform .3s; }
+#toast { position: absolute; left: 50%; bottom: max(21%, 186px); transform: translate(-50%, 8px); max-width: min(520px, calc(100% - 32px)); text-align: center; font: 600 19px/1.2 var(--display); letter-spacing: .02em; background: var(--plate); padding: 9px 16px; border-left: 4px solid var(--wander); opacity: 0; transition: opacity .3s, transform .3s; }
+@media (min-width: 1180px) { #toast { bottom: 70px; } }
 #toast.on { opacity: 1; transform: translate(-50%, 0); }
 #stick { position: fixed; width: 96px; height: 96px; margin: -48px 0 0 -48px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,.4); display: none; pointer-events: none; }
 #stick.on { display: block; }
@@ -220,6 +233,8 @@ body.suit #gps .gBtns button { background: rgba(20,60,55,.35); border-color: rgb
   <div class="corner tl">
     <div id="altBox"><span id="alt">2 576</span><small id="altUnit">m ü. M.</small></div>
     <div id="place">Schwarzsee</div>
+    <div id="next"></div>
+    <div id="found"></div>
     <div id="coords">2 620 948 / 1 093 329</div>
   </div>
   <div class="corner tr">
@@ -232,11 +247,13 @@ body.suit #gps .gBtns button { background: rgba(20,60,55,.35); border-color: rgb
   </div>
   <div class="corner bl">
     <div id="sign" class="sign walk"><span id="signName">Wanderweg</span><span id="signGrade">T1</span></div>
+    <div class="gauges">
     <div class="meters">
       <span>Stamina</span><div class="bar" id="stamBox"><i id="stam"></i><b id="stamCap" title="Lost to fatigue until you sleep"></b></div>
       <span>Health</span><div class="bar"><i id="hp"></i></div>
     </div>
     <div class="kit"><span>Slope <b id="slope">0°</b></span><span>Anchors <b id="anch">20</b></span><span id="roped">unroped</span><span id="toolsTag"></span><span id="stance"></span></div>
+    </div>
   </div>
   <div class="corner br">
     <div id="keys" class="plate on"><kbd>K</kbd><span>all controls</span><kbd>X</kbd><span>crampons and ice axe</span><kbd>E · R</kbd><span>anchor · abseil</span></div>
@@ -272,6 +289,8 @@ body.suit #gps .gBtns button { background: rgba(20,60,55,.35); border-color: rgb
     <div class="vm pole" id="vRoute"><i></i><span></span></div>
     <div id="vEdge"><span></span></div>
   </div>
+  <div id="blip" aria-hidden="true"><i></i><span></span></div><div id="blipEdge" aria-hidden="true"></div>
+  <div id="find" role="status"><b id="findT"></b><p id="findP"></p><span id="findF"></span></div>
   <div id="toast" role="status"></div>
 </div>
 <div id="stick"><div id="nub"></div></div>
@@ -346,12 +365,14 @@ body.suit #gps .gBtns button { background: rgba(20,60,55,.35); border-color: rgb
         <dt>Mouse wheel</dt><dd>Move the third-person camera in and out.</dd>
       </dl></section>
       <section><h3>Climbing</h3><dl>
-        <dt>E <i>· Anchor</i></dt><dd>Place an anchor and rope in. A fall stops at the rope, and it is where you come back to. Press it again beside an anchor to take it back out. Huts restock you to 20.</dd>
+        <dt>E <i>· Anchor</i></dt><dd>Place an anchor and rope in. A fall stops at the rope, and it is where you come back to. Beside a trail post it ties your rope to the post and costs no anchor. Press it again beside an anchor to take it back out. Huts restock you to 20.</dd>
         <dt>R <i>· Rope</i></dt><dd>Abseil down steep ground. You slide down on your own: W brakes, A and D steer, R again to let go. It is the only way down a wall.</dd>
-        <dt>J <i>· Lamp</i></dt><dd>Headlamp on or off. It lights the ground about 40 m ahead of where you face. The night sky is the real one: every naked-eye star in its place for Zermatt in mid August, and the Milky Way. The moon starts at today's real phase and moves on with the days; near full it lights the mountain and throws shadows.</dd>
+        <dt data-on="suit">J <i>· Lamp</i></dt><dd data-on="suit">Headlamp on or off. It lights the ground about 40 m ahead of where you face.</dd>
+        <dt data-on="matterhorn">J <i>· Lamp</i></dt><dd data-on="matterhorn">Headlamp on or off. It lights the ground about 40 m ahead of where you face. The night sky is the real one: every naked-eye star in its place for Zermatt in mid August, and the Milky Way. The moon starts at today's real phase and moves on with the days; near full it lights the mountain and throws shadows.</dd>
         <dt>X <i>· Axe</i></dt><dd>Crampons and ice axe on or off. Needed on steep hard snow, slower on rock.</dd>
-        <dt>C <i>· Tree</i></dt><dd>Climb the tree you are standing at. W and S go up and down, A and D round the trunk, Space jumps off, C lets go. The Tree button appears when a trunk is in reach.</dd>
-        <dt>B <i>· Sleep</i></dt><dd>Bivouac at a hut from 16:00: sleep until 06:00, fully rested, with a tally of the day.</dd>
+        <dt data-on="matterhorn">C <i>· Tree</i></dt><dd data-on="matterhorn">Climb the tree you are standing at. W and S go up and down, A and D round the trunk, Space jumps off, C lets go. The Tree button appears when a trunk is in reach.</dd>
+        <dt data-on="space">C <i>· Drive</i></dt><dd data-on="space">On the Moon, Mars and Io: get in or out of the rover. W and S drive, A and D steer, Shift is fast, Space brakes. On the marked trail it steers itself while you hold W. It holds on slopes up to 33° (36° on Mars, 44° on Io), steeper still on the marked trail, which is graded for it, and goes no higher than the high cache. From a trail post or a hut, C calls it to you.</dd>
+        <dt>B <i>· Sleep</i></dt><dd data-on="matterhorn olympus trench">At a hut from 16:00: sleep until 06:00, fully rested, with a tally of the day. At night you can dig in anywhere you can stand, but it is a cold night.</dd><dd data-on="moon io">At a shelter: rest until the next sunset or sunrise. At night you can dig in anywhere you can stand, but it is a cold night.</dd>
       </dl></section>
       <section><h3>Seeing and finding the way</h3><dl>
         <dt>V <i>· View</i></dt><dd>First person (the default) or third person. Your choice is remembered.</dd>
@@ -359,11 +380,12 @@ body.suit #gps .gBtns button { background: rgba(20,60,55,.35); border-color: rgb
         <dt>Q <i>· GPS</i></dt><dd>Hand-held map with trails, the route, huts and your position.</dd>
         <dt>[ ] <i>· − +</i></dt><dd>Zoom the GPS map.</dd>
         <dt>L <i>· Track</i></dt><dd>Blue line on the ground along the way you came.</dd>
-        <dt>1 – 5</dt><dd>Jump to Schwarzsee, Hörnli hut, Solvay hut, the forest, the lake.</dd>
+        <dt data-on="suit">1 – 4</dt><dd data-on="suit">Jump to base, the depot, the high cache, the top. A climb with a jump in it does not count in the logbook.</dd>
+        <dt data-on="matterhorn">1 – 5</dt><dd data-on="matterhorn">Jump to Schwarzsee, Hörnli hut, Solvay hut, the forest, the lake. A climb with a jump in it does not count in the logbook.</dd>
       </dl></section>
       <section><h3>World and screen</h3><dl>
         <dt>T / G</dt><dd>Hold to run the time of day forward or back. How fast the clock runs by itself, from real time to 300×, is under Speed of time in the pause menu.</dd>
-        <dt>M <i>· Weather</i></dt><dd>Change the weather: clear, fair, overcast, sea of cloud, storm.</dd>
+        <dt data-on="matterhorn olympus trench">M <i>· Weather</i></dt><dd data-on="matterhorn olympus trench">Change the weather: clear, fair, overcast, sea of cloud, storm.</dd>
         <dt>H</dt><dd>Hide or show the on-screen readouts.</dd>
         <dt>N</dt><dd>Sound on or off.</dd>
         <dt>P or Esc <i>· Menu</i></dt><dd>Pause. Settings for look sensitivity, field of view, volume and graphics. Save now, or save and quit.</dd>
@@ -373,12 +395,19 @@ body.suit #gps .gBtns button { background: rgba(20,60,55,.35); border-color: rgb
         <dt>Sticks</dt><dd>Left moves, right looks. Click the left stick to lock running; click the right to change view.</dd>
         <dt>B · A · Y · X</dt><dd>Jump · place an anchor · rope and abseil · crampons and ice axe. (Bottom, right, left and top buttons on other pads.)</dd>
         <dt>L · R</dt><dd>On foot or hands on · headlamp.</dd>
-        <dt>ZL · ZR</dt><dd>Climb the tree you stand at, or sleep at a hut · hold to sprint.</dd>
+        <dt>ZL · ZR</dt><dd>Use what you stand at (a trunk, the rover), or sleep at a hut · hold to sprint.</dd>
         <dt>D-pad</dt><dd>Up view · down GPS · left weather · right drone (B and A then rise and sink).</dd>
         <dt>+ · −</dt><dd>Pause and settings · this page. In menus the d-pad moves, left and right change a setting, A confirms, B goes back.</dd>
         <dt>Joy-Con 2</dt><dd>macOS does not list them, so the game talks to them itself, in Chrome or Edge: Pause, Connect Joy-Con 2, once for each. Xbox, PlayStation and older Switch pads only need pairing with the computer.</dd>
       </dl></section>
       <section><h3>Rules of the mountain</h3><ul>
+        <li><b>Follow the posts.</b> The arrow on each points to the next; the plates say how far it is to the next hut and the last. Tie on with E for nothing. A rescue brings you back to the last post you passed.</li>
+        <li><b>Lights beside the trail</b> mark things to find. Caches fill your health, stamina and anchors.</li>
+        <li data-on="air"><b>Fixed ropes</b> hang on the steepest steps. Beside one you climb faster, tire half as much and cannot fall far.</li>
+        <li data-on="space"><b>Loose ground</b> slides under you from about 25°, most of all when you run.</li>
+        <li data-on="space"><b>Night is deadly cold</b> outside a shelter. In the rover the cold cannot reach you.</li>
+        <li data-on="suit"><b>The climb ends back at base,</b> not at the top.</li>
+        <li data-on="trench"><b>Currents</b> push you along the wall. Stand still to brace.</li>
         <li><b>The sign bottom left names the ground:</b> yellow path, red-white scramble, blue climb with its grade (UIAA II to VI).</li>
         <li><b>Stamina</b> drains on steep rock and comes back on a ledge (“good stance”), at an anchor or on easy ground. Empty on a wall means a fall.</li>
         <li><b>Real fatigue</b> (chosen on the title screen): every effort and every metre climbed takes a little off the top of the stamina bar, shown hatched, and double when you work with the bar nearly empty. Resting gives almost none of it back, a hut bench a little more, and only a night at a hut (B) all of it.</li>
@@ -387,16 +416,16 @@ body.suit #gps .gBtns button { background: rgba(20,60,55,.35); border-color: rgb
         <li><b>Rock steps come in three heights.</b> Low ones you walk up. A high one (chest height) takes a heave and a little stamina. One as tall as you are stops you: jump for its lip, which costs more and can miss when you are tired, or follow the ledge along to where the step runs out.</li>
         <li><b>You cannot climb down a wall.</b> Head down climbing ground without abseiling and you come off within a second.</li>
         <li><b>Brown, rubbly rock is loose.</b> Holds break there. Climb it roped or go around.</li>
-        <li><b>Steep blue-white snow is hard.</b> Without crampons you slide after a second or two.</li>
-        <li><b>Night above 2 400 m is cold</b> and drains health outside a hut. The Solvay hut (4 003 m) is the emergency stop.</li>
-        <li><b>The climb ends back at the Hörnli hut,</b> not on the summit.</li>
-        <li><b>The logbook</b> on the title screen keeps every summit, your fastest times and your clean climbs (no falls, no rescue). The line of your best round trip shows pale beside your own track (T).</li>
-        <li><b>Wind gusts</b> in overcast and storm shove you about on easy ground (stand still to brace) and drain stamina on a wall, less if you are roped.</li>
-        <li><b>Verglas:</b> a storm glazes rock above 3 000 m with ice. Without crampons you skate off. The sun melts it in a few minutes.</li>
-        <li><b>Lightning:</b> above 3 700 m in a storm you are warned twice, then strikes begin. A drawn ice axe draws them. Get down or into a hut.</li>
-        <li><b>Huts post the forecast</b> top right, and the climb saves itself: Continue is on the title screen.</li>
-        <li><b>Water is deep.</b> You can swim while stamina lasts, then you sink.</li>
-        <li><b>The yeti</b> hunts on the open slopes. It will not enter water, cannot climb steep rock and cannot reach you more than 4.5 m up a tree. It will wait at the trunk and shake it instead: keep still and hang on, low down where the tree whips least, until it gives up. Run out of stamina and you fall.</li>
+        <li data-on="matterhorn"><b>Steep blue-white snow is hard.</b> Without crampons you slide after a second or two.</li>
+        <li data-on="matterhorn"><b>Night above 2 400 m is cold</b> and drains health outside a hut. The Solvay hut (4 003 m) is the emergency stop.</li>
+        <li data-on="matterhorn"><b>The climb ends back at the Hörnli hut,</b> not on the summit.</li>
+        <li><b>The logbook</b> on the title screen keeps every summit, your fastest times and your clean climbs (no falls, no rescue). The line of your best round trip shows pale beside your own track (L).</li>
+        <li data-on="matterhorn olympus"><b>Wind gusts</b> in overcast and storm shove you about on easy ground (stand still to brace) and drain stamina on a wall, less if you are roped.</li>
+        <li data-on="matterhorn"><b>Verglas:</b> a storm glazes rock above 3 000 m with ice. Without crampons you skate off. The sun melts it in a few minutes.</li>
+        <li data-on="matterhorn"><b>Lightning:</b> above 3 700 m in a storm you are warned twice, then strikes begin. A drawn ice axe draws them. Get down or into a hut.</li>
+        <li data-on="matterhorn olympus"><b>Huts post the forecast</b> top right, and the climb saves itself: Continue is on the title screen.</li>
+        <li data-on="matterhorn"><b>Water is deep.</b> You can swim while stamina lasts, then you sink.</li>
+        <li data-on="matterhorn"><b>The yeti</b> hunts on the open slopes. It will not enter water, cannot climb steep rock and cannot reach you more than 4.5 m up a tree. It will wait at the trunk and shake it instead: keep still and hang on, low down where the tree whips least, until it gives up. Run out of stamina and you fall.</li>
       </ul></section>
     </div>
     <p class="note">Turquoise names are the on-screen buttons on a phone or tablet.</p>

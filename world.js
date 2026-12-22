@@ -13,11 +13,11 @@ export const WORLDS = {
     id: 'olympus', dir: './worlds/olympus/', size: 12800, mars: true,
     g: 3.721 / 9.81,
     title: 'Olympus Mons Escarpment',
-    card: { name: 'Olympus Mons', where: 'Tharsis, Mars', blurb: 'The great cliff round the tallest volcano in the solar system: 7.6 km from the plains to the rim.' },
+    card: { name: 'Olympus Mons', where: 'Tharsis, Mars', blurb: 'The great cliff round the tallest volcano in the solar system: 7.5 km from the plains to the rim.' },
     eyebrow: 'Tharsis · Mars · 21.81° N 137.61° W',
     h1: 'Olympus Mons',
     lede: 'Climb the north-western escarpment of the largest volcano in the solar system, from the dusty plains of Amazonis to the rim, under a butterscotch sky. Low gravity, thin air, dust storms, cold nights. The ground is real Mars: elevation from the HRSC and MOLA instruments on Mars Express and Mars Global Surveyor.',
-    facts: [['Start', '−1 140 m'], ['Rim', '6 490 m'], ['Gravity', '0.38 g'], ['Sol', '24 h 40 m']],
+    facts: [['Start', '−1 140 m'], ['Rim', '6 360 m'], ['Gravity', '0.38 g'], ['Sol', '24 h 40 m']],
     lat: 21.81, lon: -137.61, body: 'Mars', night: '−80 °C', pole: [317.681, 52.887],          // pole: right ascension and declination of the planet's north pole
     unit: 'm above datum',
     credits: 'HRSC–MOLA blended elevation (ESA/DLR/FU Berlin, NASA/JPL/GSFC) and Viking colour mosaic (NASA/USGS), via USGS Astrogeology · surface detail made up in the game',

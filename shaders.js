@@ -150,6 +150,13 @@ vec3 skyBase(vec3 rd) {
   hor = mix(hor, warm * 0.95, glow * 0.78);
   vec3 col = mix(hor, zen, pow(mu, 0.42));
   col += uSunCol * (0.012 * pow(cs, 6.0) + 0.05 * pow(cs, 48.0));
+  float tw = smoothstep(-0.17, -0.05, uSun.y) * (1.0 - smoothstep(0.03, 0.15, uSun.y));
+  if (tw > 0.0) {
+    float opp = smoothstep(-0.25, 0.75, -dot(normalize(rd.xz + vec2(1e-5)), normalize(uSun.xz + vec2(1e-5)))), top = 0.035 + clamp(-uSun.y, 0.0, 0.2) * 1.1;
+    float above = smoothstep(top - 0.030, top + 0.045, rd.y), belt = above * exp(-max(rd.y - top - 0.05, 0.0) / 0.10);
+    col = mix(col, col * vec3(0.62, 0.72, 0.92), (1.0 - above) * opp * tw * 0.85);
+    col += vec3(0.30, 0.115, 0.150) * belt * opp * tw * (0.45 + 0.55 * day);
+  }
   vec3 grey = vec3(0.50, 0.54, 0.60) * (0.10 + 0.90 * day);
   return mix(col, grey, uStorm * 0.93);
 #endif
@@ -187,7 +194,27 @@ vec3 applyFog(vec3 col, vec3 ro, vec3 rd, float d) {
   float od = uFog.x * exp(-uFog.y * ro.y) * integ;
   float f = 1.0 - exp(-od);
   vec3 fd = normalize(vec3(rd.x, max(rd.y, 0.0) * 0.35 + 0.03, rd.z));
-  return mix(col, skyBase(fd), f);
+  col = mix(col, skyBase(fd), f);
+#ifndef OFFW
+  // haze lying in the valleys: thickest when the sun is low, and lit up when you look towards it
+  float lowS = (1.0 - smoothstep(0.10, 0.55, uSun.y)) * smoothstep(-0.16, 0.02, uSun.y), hk = rd.y / 320.0;
+  float hz = (0.00007 + 0.00034 * lowS) * exp(-(ro.y - 1750.0) / 320.0) * (abs(hk) < 1e-6 ? d : (1.0 - exp(-d * hk)) / hk);
+  vec3 hc = skyBase(normalize(vec3(rd.x, 0.06, rd.z))) * 0.92 + uSunCol * 0.16 * pow(max(dot(rd, uSun), 0.0), 5.0);
+  col = mix(col, hc, (1.0 - exp(-hz)) * 0.88 * (1.0 - uStorm));
+#endif
+  return col;
+}
+// Alpenglow: with the sun just under the horizon the highest ground still catches its last red light, and the edge of the Earth's shadow climbs the mountain.
+vec3 alpenglow(vec3 p, vec3 N) {
+#ifdef OFFW
+  return vec3(0.0);
+#else
+  float a = smoothstep(-0.115, -0.045, uSun.y) * (1.0 - smoothstep(0.015, 0.11, uSun.y)); if (a <= 0.0) return vec3(0.0);
+  float edge = mix(4650.0, 2100.0, smoothstep(-0.10, 0.005, uSun.y));
+  vec2 s = normalize(uSun.xz + vec2(1e-5));
+  float face = 0.30 + 0.70 * clamp(dot(N.xz, s) * 1.5 + 0.15, 0.0, 1.0);
+  return mix(vec3(1.0, 0.30, 0.24), vec3(1.0, 0.46, 0.26), smoothstep(-0.07, 0.03, uSun.y)) * 0.95 * a * face * smoothstep(edge - 350.0, edge + 450.0, p.y) * (1.0 - uStorm);
+#endif
 }
 `;
 
@@ -407,6 +434,9 @@ void main() {
 export const SKY_FS = COMMON + /* glsl */ `
 varying vec3 vDir;
 uniform float uAurora;
+uniform sampler2D uMilky; uniform float uMilkyK;          // 1: the real map, 0: the painted one
+float gPx;          // the size of a pixel on the sky, in radians: planets choose their own mip level by it (left to the hardware, the level is undefined where the disc ends)
+#define MILKY 0.21
 // Density inside the cloud slab: flat bases, tops that thin out, so thick parts of the field tower.
 float cloudD(vec3 p) {
   float hf = (p.y - CLB) / (CLT - CLB);
@@ -470,8 +500,9 @@ vec3 jupiterDisc(vec3 col, vec3 rd, vec4 m, vec4 a) {
   float lon0 = atan(dot(e, e1), dot(e, e0));
   float lon = lon0 - a.w * (1.0 + 0.003 * sin(lat * 9.0));          // east longitude of what faces us: it turns eastwards; the bands slide past each other a little
   vec3 c;
-  if (uJupReal > 0.5) c = texture2D(uJupMap, vec2(-lon / 6.2831853, 0.5 - lat / 3.1415927)).rgb * 1.08;          // Cassini's map: west longitude to the right, north at the top
-  else c = pow(texture2D(uJupMap, vec2(lon / 6.2831853, lat / 3.1415927 + 0.5)).rgb, vec3(1.45)) * 1.2;          // the painted map is soft: give it Jupiter's contrast
+  float jl = log2(max(float(textureSize(uJupMap, 0).x) / 6.2831853 * gPx / m.w / max(z, 0.2), 1.0));
+  if (uJupReal > 0.5) c = textureLod(uJupMap, vec2(-lon / 6.2831853, 0.5 - lat / 3.1415927), jl).rgb * 1.08;          // Cassini's map: west longitude to the right, north at the top
+  else c = pow(textureLod(uJupMap, vec2(lon / 6.2831853, lat / 3.1415927 + 0.5), jl).rgb, vec3(1.45)) * 1.2;          // the painted map is soft: give it Jupiter's contrast
   float ndl = dot(n, uSun);
   float lit = smoothstep(-0.10, 0.10, ndl) * pow(clamp(0.12 + 0.88 * max(ndl, 0.0), 0.0, 1.0), 0.8) * (0.55 + 0.45 * z);
   c = mix(c, c.g * vec3(0.72, 0.80, 0.95), pow(1.0 - z, 3.0) * 0.45);          // a blue haze at the limb
@@ -542,24 +573,25 @@ vec3 earthDisc(vec3 col, vec3 rd, vec4 m) {
   vec3 my = normalize(pole - m.xyz * dot(pole, m.xyz)), mx = cross(m.xyz, my);
   vec2 q = vec2(dot(rd, mx), dot(rd, my)) / m.w;
   float r = length(q);
-  float glowA = smoothstep(1.12, 1.0, r) * step(1.0, r);
+  float glowA = 1.0 - smoothstep(1.0, 1.05, r);
   vec3 n = q.x * mx + q.y * my - sqrt(max(1.0 - r * r, 0.0)) * m.xyz;
   float ndl = dot(n, uSun);
   if (r >= 1.0) return col + vec3(0.10, 0.22, 0.55) * 0.25 * glowA * smoothstep(-0.2, 0.3, ndl);
   float z = sqrt(1.0 - r * r);
   vec2 sp = vec2(atan(q.x, z) + uTime * 0.00073, asin(clamp(q.y, -1.0, 1.0)));          // turning, slowly, once a day
-  float land = smoothstep(0.52, 0.60, texture2D(uNoise, sp * 0.21 + vec2(0.31, 0.12)).r * 0.7 + texture2D(uNoise, sp * 0.63 + 0.5).a * 0.3);
-  float cloud = smoothstep(0.45, 0.75, texture2D(uNoise, sp * vec2(0.42, 0.9) + vec2(uTime * 0.00002, 0.37)).r * 0.6 + texture2D(uNoise, sp * 1.7 + 0.2).a * 0.4);
+  float land = smoothstep(0.52, 0.60, textureLod(uNoise, sp * 0.21 + vec2(0.31, 0.12), 1.0).r * 0.7 + textureLod(uNoise, sp * 0.63 + 0.5, 1.0).a * 0.3);
+  float cloud = smoothstep(0.45, 0.75, textureLod(uNoise, sp * vec2(0.42, 0.9) + vec2(uTime * 0.00002, 0.37), 1.0).r * 0.6 + textureLod(uNoise, sp * 1.7 + 0.2, 1.0).a * 0.4);
   float ice = smoothstep(0.80, 0.92, abs(q.y));
-  vec3 sea = vec3(0.02, 0.06, 0.20), ground = mix(vec3(0.20, 0.16, 0.08), vec3(0.06, 0.12, 0.04), texture2D(uNoise, sp * 0.9).r);
+  vec3 sea = vec3(0.02, 0.06, 0.20), ground = mix(vec3(0.20, 0.16, 0.08), vec3(0.06, 0.12, 0.04), textureLod(uNoise, sp * 0.9, 1.0).r);
   vec3 alb = mix(mix(sea, ground, land), vec3(0.80), max(cloud * 0.85, ice));
   float lit = smoothstep(-0.06, 0.12, ndl) * (0.25 + 0.75 * clamp(ndl, 0.0, 1.0));
   vec3 e = alb * lit * 3.2 + vec3(0.12, 0.25, 0.6) * 0.30 * smoothstep(-0.1, 0.3, ndl) * pow(1.0 - z, 3.0);          // air glows blue round the limb
-  return mix(col, e, 1.0 - smoothstep(0.96, 1.0, r));
+  return mix(col + vec3(0.10, 0.22, 0.55) * 0.25 * smoothstep(-0.2, 0.3, ndl), e, 1.0 - smoothstep(1.0 - 1.5 * gPx / m.w, 1.0, r));
 }
 #endif
 void main() {
   vec3 rd = normalize(vDir);
+  gPx = max(length(fwidth(rd)), 1e-5);
 #ifdef SEA
   gl_FragColor = vec4(waterCol(rd), 1.0);
   #include <tonemapping_fragment>
@@ -582,7 +614,7 @@ void main() {
 #else
   col += uSunCol * 6.0 * smoothstep(0.99985, 0.99995, cs) * (1.0 - uStorm);
 #endif
-  // the Milky Way, where it really is: a band along the galactic plane, brightest towards the centre in Sagittarius.
+  // the Milky Way, where it really is: its map (MILKY_FS) turned to the hour with the stars.
   // (The stars themselves are drawn as points from the Yale Bright Star Catalogue.)
   float night = 1.0 - smoothstep(-0.16, -0.03, uSun.y);
 #ifdef AIRLESS
@@ -591,14 +623,24 @@ void main() {
   if (night > 0.0 && rd.y > -0.02) {
     vec3 e = rd * uStarM;                                             // back into the catalogue's frame
     const vec3 GP = vec3(-0.8676, 0.4560, -0.1981), GC = vec3(-0.0550, -0.4839, -0.8734);
-    float b = dot(e, GP), lc = dot(e, GC), ls = dot(e, cross(GP, GC));
-    vec2 gq = vec2(atan(ls, lc), asin(clamp(b, -1.0, 1.0)));          // galactic longitude and latitude
-    float n1 = texture2D(uNoise, gq * 0.50 + 0.2).r, n2 = texture2D(uNoise, gq * 1.7 + 0.6).a, n3 = texture2D(uNoise, gq * 4.3 + 0.1).r;
-    float w = 0.15 + 0.10 * smoothstep(0.2, 1.0, lc);                 // wider at the bulge
-    float band = exp(-b * b / (w * w)) * (0.30 + 0.70 * smoothstep(-0.5, 1.0, lc));
-    band *= 0.35 + 1.3 * n1 * (0.5 + n2) * (0.7 + 0.6 * n3);          // star clouds
-    band *= 0.30 + 0.70 * smoothstep(0.0, 0.06, abs(b + (n1 - 0.5) * 0.16 + (n2 - 0.5) * 0.05));          // the dark rift of dust down the middle
-    col += vec3(0.60, 0.66, 0.85) * band * 0.060 * night * (1.0 - uStorm) * smoothstep(-0.02, 0.25, rd.y) * (1.0 - 0.6 * uMoon.w);
+    float lon = atan(-dot(e, cross(GP, GC)), dot(e, GC)), lat = asin(clamp(dot(e, GP), -1.0, 1.0));          // galactic longitude and latitude (this frame is left-handed, hence the sign)
+    vec2 mu = vec2(0.5 - lon / 6.2831853, 0.5 + lat / 1.7453293);
+    if (mu.y > 0.0 && mu.y < 1.0) {
+      vec3 mw = textureLod(uMilky, mu, 0.0).rgb; mw *= mw * mix(1.0, 2.6, uMilkyK);                                    // stored as a square root, for the faint end
+#ifdef AIRLESS
+      float ext = 1.0;                                                                       // nothing between you and it
+#else
+      float ext = smoothstep(-0.02, 0.30, rd.y);
+      mw = mix(mw * vec3(1.0, 0.80, 0.60), mw, smoothstep(0.0, 0.35, rd.y));                   // reddened by the thick air low down
+#endif
+      mw *= smoothstep(0.0, 0.05, mu.y) * (1.0 - smoothstep(0.95, 1.0, mu.y));                // no edge where the map ends
+#ifdef AIRLESS
+      mw = mix(vec3(dot(mw, vec3(0.30, 0.55, 0.15))), mw, 0.95);
+#else
+      mw = mix(vec3(dot(mw, vec3(0.30, 0.55, 0.15))) * vec3(0.92, 0.98, 1.10), mw, 0.50);
+#endif                              // the dark-adapted eye sees little colour
+      col += mw * MILKY * night * (1.0 - uStorm) * ext * (1.0 - 0.82 * uMoon.w);              // moonlight drowns it
+    }
   }
   // Northern lights. This far south they only show in a strong solar storm, and then low in the north: a green arc on the
   // horizon with red rays standing over it.
@@ -723,7 +765,7 @@ void main() {
   // in a snowstorm you are inside the cloud: the sky is the same grey murk as the air round you
   float sod = uFog.x * exp(-uFog.y * cameraPosition.y) / (uFog.y * max(rd.y, 0.04));
   col = mix(col, skyBase(normalize(vec3(rd.x, max(rd.y, 0.0) * 0.35 + 0.03, rd.z))), (1.0 - exp(-sod)) * smoothstep(0.5, 0.9, uStorm));
-  gl_FragColor = vec4(col, 1.0);
+  gl_FragColor = vec4(clamp(col, 0.0, 60.0), 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
@@ -788,6 +830,9 @@ void main() {
   vQ = vec3(position.x, position.y < 0.5 ? -1.0 : L + 1.0, L);
   a *= thin * smoothstep(B * 0.5, B * 0.36, dist) * smoothstep(0.15, 0.9, depth) * (2.2 / (2.2 + L));
   a *= exp(-0.6 * uFog.x * exp(-uFog.y * cam.y) * dist);
+#ifdef SEA
+  a *= 0.55 * exp(-dist * 0.11);          // lost in the dark a few metres past the lamp
+#endif
   vec3 lit = skyBase(vec3(0.0, 1.0, 0.0)) * 1.5 + uSunCol * 0.30 + lampLight(p, vec3(0.0)) * 4.0 + uMoonCol * 0.6;
 #ifdef OFFW
   lit *= vec3(0.72, 0.47, 0.30); a *= 0.6;          // not snow but blown dust
@@ -1178,5 +1223,61 @@ void main() {
   gl_FragColor = vec4(uCol * a * vVis, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
+}
+`;
+
+// ───────────── the Milky Way's map: painted once, x galactic longitude (180° at the left edge, the centre in the middle, -180° right), y latitude ±50° ─────────────
+// Not a photograph. The glow of the disc and the bulge, and the clouds that stand out in it (star clouds, dark nebulae, the Magellanic Clouds, Andromeda),
+// are put at their real places; the texture between them is noise shaped like the real thing: patchy star clouds, and dust in torn filaments.
+export const MILKY_FS = /* glsl */ `
+precision highp float;
+varying vec2 vUv;
+float h21(vec2 p) { vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float per;          // longitude cells round the sky at this octave, so the map closes on itself
+float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  #define HC(o) h21(vec2(mod(i.x + (o).x, per), i.y + (o).y) + per * 0.017)
+  return mix(mix(HC(vec2(0.0)), HC(vec2(1.0, 0.0)), f.x), mix(HC(vec2(0.0, 1.0)), HC(vec2(1.0)), f.x), f.y); }
+float fbm(vec2 g, float deg, int oct) { float a = 0.5, s = 0.0, n = 0.0; per = 360.0 / deg; vec2 p = g / deg; for (int i = 0; i < 8; i++) { if (i >= oct) break; s += a * vn(p); n += a; a *= 0.55; p *= 2.0; per *= 2.0; p.y += 17.3; } return s / n; }
+float ridge(vec2 g, float deg, int oct) { float a = 0.5, s = 0.0, n = 0.0; per = 360.0 / deg; vec2 p = g / deg; for (int i = 0; i < 8; i++) { if (i >= oct) break; float r = 1.0 - abs(2.0 * vn(p) - 1.0); s += a * r * r; n += a; a *= 0.55; p *= 2.0; per *= 2.0; p.y += 9.1; } return s / n; }
+float dl(float l, float c) { return mod(l - c + 180.0, 360.0) - 180.0; }
+float blob(vec2 g, float l, float b, float sl, float sb) { vec2 d = vec2(dl(g.x, l) / sl, (g.y - b) / sb); return exp(-dot(d, d)); }
+float tilt(vec2 g, float l, float b, float sl, float sb, float a) { vec2 d = vec2(dl(g.x, l), g.y - b); a = radians(a); d = vec2(cos(a) * d.x + sin(a) * d.y, -sin(a) * d.x + cos(a) * d.y) / vec2(sl, sb); return exp(-dot(d, d)); }
+void main() {
+  vec2 g0 = vec2(180.0 - vUv.x * 360.0, vUv.y * 100.0 - 50.0);          // degrees
+  vec2 gp = vec2(g0.x + 180.0, g0.y);
+  vec2 w1 = vec2(fbm(gp + vec2(0.0, 31.0), 12.0, 5), fbm(gp + vec2(0.0, 77.0), 12.0, 5)) - 0.5, w2 = vec2(fbm(gp + vec2(0.0, 131.0), 3.0, 5), fbm(gp + vec2(0.0, 177.0), 3.0, 5)) - 0.5;
+  vec2 g = g0 + w1 * vec2(5.0, 3.6) + w2 * vec2(1.6, 1.4);              // torn edges
+  float L = dl(g.x, 0.0), aL = abs(L), b = g.y, c = 0.5 + 0.5 * cos(radians(L));
+  // light: a thin disc in a thicker one, and the bulge
+  float hz = mix(5.0, 3.6, c);
+  float disc = (0.16 + 0.60 * pow(c, 2.2)) * (0.62 * exp(-abs(b + 0.6) / hz) + 0.38 * exp(-abs(b) / (hz * 2.7)));
+  float bulge = 1.05 * exp(-pow(pow(aL / 13.0, 2.0) + pow(abs(b + 1.0) / 8.0, 2.0), 0.62));
+  float patches = 0.45 + 1.15 * smoothstep(0.22, 0.80, fbm(gp, 9.0, 6)) * (0.55 + 0.9 * fbm(gp + vec2(0.0, 220.0), 2.4, 5));
+  float cl = 0.85 * blob(g, 3.0, -4.0, 5.0, 2.6) + 0.42 * blob(g, 12.7, -1.5, 1.5, 0.9) + 0.60 * blob(g, 27.0, -3.0, 4.2, 2.4)          // the Large and Small Sagittarius clouds, Scutum
+    + 0.42 * tilt(g, 72.0, 1.5, 11.0, 3.2, 8.0) + 0.16 * blob(g, 112.0, -1.0, 9.0, 3.2) + 0.12 * blob(g, 135.0, -3.0, 5.0, 2.4)              // Cygnus, Cassiopeia, Perseus
+    + 0.55 * blob(g, 287.0, -0.8, 5.0, 1.9) + 0.42 * blob(g, 331.0, -2.0, 6.0, 2.4) + 0.38 * blob(g, 309.0, -1.0, 6.0, 2.4) + 0.14 * blob(g, 240.0, -2.0, 10.0, 3.0);          // Carina, Norma, Centaurus, Puppis
+  float light = (disc * patches + bulge * (0.70 + 0.55 * patches) + cl * (0.45 + 0.7 * patches) * 0.75);
+  // dust: the Great Rift from Cygnus through Aquila and Ophiuchus to Centaurus, and the dark clouds with names
+  float lane = 3.6 * exp(-pow((L - 32.0) / 17.0, 2.0)) + 1.5 * exp(-pow((L - 4.0) / 12.0, 2.0)) + 0.6 * exp(-pow((L - 72.0) / 15.0, 2.0)) - 0.4 * exp(-pow((L + 45.0) / 20.0, 2.0));
+  float inner = smoothstep(125.0, 60.0, aL), wide = mix(1.5, 2.9, exp(-pow((L - 22.0) / 24.0, 2.0)));
+  float fil = ridge(gp + w1 * 9.0, 7.0, 7), fil2 = ridge(gp + w2 * 5.0 + vec2(0.0, 60.0), 2.6, 6), cloud = fbm(gp + w1 * 8.0 + vec2(0.0, 300.0), 6.0, 7);
+  float tau = inner * 2.7 * exp(-pow(abs(b - lane) / wide, 1.7)) * (0.30 + 1.25 * smoothstep(0.30, 0.66, cloud))
+    + 1.9 * exp(-pow(abs(b - lane * 0.5) / 6.5, 2.0)) * smoothstep(0.42, 0.80, fil * 0.62 + cloud * 0.42) * mix(0.55, 1.0, inner)
+    + 0.7 * exp(-pow(b / 8.0, 2.0)) * smoothstep(0.45, 0.85, fil2);
+  float n = 0.45 + 1.1 * smoothstep(0.25, 0.70, cloud);
+  tau += 3.2 * smoothstep(0.35, 0.75, tilt(g0 + w2 * 2.2, 302.0, -0.3, 3.9, 2.9, 25.0)) + n * (1.9 * tilt(g, 0.5, 5.2, 4.6, 1.1, -22.0) + 1.5 * tilt(g, 355.0, 15.5, 4.5, 2.2, 30.0) + 1.0 * tilt(g, 357.5, 10.0, 6.0, 1.0, 62.0)          // the Coalsack, the Pipe, Rho Ophiuchi and its streamers
+    + 0.9 * tilt(g, 27.0, 6.5, 8.0, 3.0, 28.0) + 1.5 * tilt(g, 92.0, 2.5, 4.5, 2.6, 20.0) + 0.9 * blob(g, 170.0, -14.0, 7.0, 4.0) + 0.7 * blob(g, 265.0, 1.0, 7.0, 2.2));          // Aquila, the Northern Coalsack, Taurus, Vela
+  vec3 tint = mix(vec3(0.74, 0.84, 1.0), vec3(1.0, 0.86, 0.66), clamp(0.75 * exp(-pow(aL / 32.0, 2.0)) * exp(-pow(b / 14.0, 2.0)) + 0.15, 0.0, 1.0));          // old yellow stars in the middle, young blue ones out along the arms
+  vec3 col = tint * light * exp(-tau * vec3(0.82, 1.0, 1.25));
+  // glowing gas: Carina, the Lagoon, the North America nebula, Orion
+  col += vec3(1.0, 0.36, 0.42) * (0.30 * blob(g, 287.6, -0.7, 0.9, 0.7) + 0.24 * blob(g, 6.0, -1.2, 0.5, 0.4) + 0.12 * blob(g, 85.2, -0.9, 1.2, 0.9)) + vec3(0.85, 0.55, 0.70) * 0.30 * blob(g0, 209.0, -19.4, 0.5, 0.4);
+  // other galaxies: the Magellanic Clouds and Andromeda
+  float mot = 0.55 + 0.9 * fbm(gp, 1.6, 5);
+  col += vec3(0.82, 0.88, 1.0) * mot * (0.26 * tilt(g, 280.5, -32.9, 3.6, 2.4, 20.0) + 0.26 * tilt(g0, 279.8, -33.4, 1.9, 0.5, 12.0) + 0.20 * tilt(g, 302.8, -44.3, 1.6, 0.9, 50.0)) + vec3(1.0, 0.92, 0.80) * 0.16 * tilt(g0, 121.2, -21.6, 1.1, 0.28, 35.0);
+  // stars too faint to be in the catalogue: a fine grain where the light is thick, and brighter ones here and there
+  vec2 px = floor(vUv * vec2(MWW, MWH)); float s1 = h21(px + 7.0), s2 = h21(px + 91.0), lum = dot(col, vec3(0.33));
+  col *= 0.80 + 0.40 * s1; col += mix(vec3(0.75, 0.85, 1.0), vec3(1.0, 0.85, 0.65), s2) * step(1.0 - 0.055 * smoothstep(0.02, 0.55, lum) - 0.002, s1) * (0.10 + 0.55 * s2 * s2 * s2);
+  col *= smoothstep(50.0, 47.0, abs(g0.y));
+  gl_FragColor = vec4(sqrt(clamp(col * 0.62, 0.0, 1.0)), 1.0);
 }
 `;
