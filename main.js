@@ -1611,6 +1611,7 @@ function wayAhead(r, look) {          // on the marked trail: how far to turn (r
   const e = Math.atan2(P[i].x - r.x, P[i].z - r.z) - r.yaw; return Math.atan2(Math.sin(e), Math.cos(e));
 }
 function stepRover(dt) {          // at the wheel. The suit plugs into the rover: you rest, and the cold cannot reach you
+  S.cold = false; S.coldAt = 101;
   const r = rover, y0 = r.yaw, ax = (a, b) => (keys.has(a) || keys.has(b) ? 1 : 0);
   let th = clamp(ax('KeyW', 'ArrowUp') - ax('KeyS', 'ArrowDown') + touch.mz + pad.mz, -1, 1), turn = clamp(ax('KeyD', 'ArrowRight') - ax('KeyA', 'ArrowLeft') + touch.mx + pad.mx, -1, 1);
   if (Math.abs(turn) < 0.12 && th > 0.1 && !r.air) {          // hands off the wheel on the trail: it follows the trail, and slows for the bends
@@ -2287,7 +2288,7 @@ function bivouac() {
     if (!night) return toast('By day you can only sleep at a hut. At night you can dig in anywhere you can stand.', 3000);
     if (S.air || S.slopeDeg > 38 && !S.stance && !S.fixed && !roped()) return toast('Too steep to dig in here. Find a ledge, or tie on.', 2200);
     if (AIRLESS) toSunChange(); else { S.moonT += ((6 - S.hour + 24) % 24) / 24; S.hour = 6; }
-    S.health = Math.max(40, Math.min(CFG.healthMax, S.health - 5)); S.stamina = stMax() * 0.7; S.nights++; S.respawn.copy(S.pos); S.safe.copy(S.pos); S.cold = false; flash(1); saveGame();
+    S.health = Math.max(Math.min(S.health, 40), S.health - 5); S.stamina = stMax() * 0.7; S.nights++; S.respawn.copy(S.pos); S.safe.copy(S.pos); S.cold = false; flash(1); saveGame();
     return toast('A cold night in the open. You are stiff, but you are alive.', 4200);
   }
   if (AIRLESS) {          // days last for days here: a rest takes you to the next change of light
@@ -2624,7 +2625,7 @@ function updatePlayer(dt) {
     S.health -= 0.38 * (1 + storm) * dt;
     if (!S.warnNight) { S.warnNight = true; toast(OFF ? (isTouch ? `Night: ${WLD.night}. Your suit heater is draining you: get to a shelter.` : `Night: ${WLD.night}. Your suit heater is draining you: get to a shelter and rest (B).`) : isTouch ? 'Night. The cold is draining you: get to a hut.' : 'Night. The cold is draining you: get to a hut and bivouac (B).', 4600); }
     if (S.health <= 0) die(OFF ? 'Your suit heater gave out in the night. Back to your last anchor or post.' : 'You froze in the night. Back to your last anchor or post.');
-    else if (S.health < (S.coldAt || 101) && S.health < 75) { S.coldAt = S.health > 50 ? 50 : S.health > 25 ? 25 : 0; const h = POI.filter((q) => q.hut).sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0]; toast(`The cold is taking your health. ${h.name} is ${fmtDist(Math.hypot(h.x - p.x, h.z - p.z))} away; or ${isTouch ? 'tap Sleep' : 'press B'} to dig in here until ${AIRLESS ? 'sunrise' : 'morning'}.`, 5200); }
+    else if (S.health < (S.coldAt ?? 101) && S.health < 75) { S.coldAt = S.health > 50 ? 50 : S.health > 25 ? 25 : 0; const h = POI.filter((q) => q.hut).sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0]; toast(`The cold is taking your health. ${h.name} is ${fmtDist(Math.hypot(h.x - p.x, h.z - p.z))} away; or ${isTouch ? 'tap Sleep' : 'press B'} to dig in here until ${AIRLESS ? 'sunrise' : 'morning'}.`, 5200); }
     S.cold = true;
   } else if (!night) S.warnNight = false;
   if (!night || inHut) { S.cold = false; S.coldAt = 101; }
