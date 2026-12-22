@@ -172,15 +172,13 @@ void main() {
     vec2 gb = -N.xz / max(N.y, 0.12);
     float sb = slabAt(p.xz);
     float re = max(0.03, dist * 0.0016), fine = (1.0 - smoothstep(40.0, 130.0, dist)) * (1.0 + 1.2 * looseQ) * (1.0 - 0.7 * sb), ts = length(gb);
-    float rx = relief(p.xz + vec2(re, 0.0), vH + re * gb.x, ts, sb, fine), fx = gRelFine;
-    float rz = relief(p.xz + vec2(0.0, re), vH + re * gb.y, ts, sb, fine), fz = gRelFine;
-    float r0 = relief(p.xz, vH, ts, sb, fine), f0 = gRelFine;
+    vec3 rf, r3 = relief3(p.xz, vH, gb, re, ts, sb, fine, rf);
     float relD = relF * (1.0 - smoothstep(45.0, 200.0, dist));          // the step shading carries to a far face; its hairlines, a pixel wide out there, only scribble on it
     // a step you must heave or jump for says so before you reach it: a deeper shade at its foot, a brighter lip, a darker face
     relTall = smoothstep(1.15, 1.65, gRelH * relA) * relF * (1.0 - smoothstep(22.0, 90.0, dist));
     relOcc = min(gRelOcc * relD * (1.0 + 1.2 * relTall), 1.7); relLip = gRelLip * relD * (1.0 + 1.5 * relTall);
     jointV = smoothstep(0.30, 0.85, gRelGroove) * relF * (1.0 - smoothstep(45.0, 170.0, dist)); slabV = sb * relF * (1.0 - looseQ) * (1.0 - gRelJoint);
-    vec2 gr = gb + vec2(rx + fx - r0 - f0, rz + fz - r0 - f0) / re * relF;
+    vec2 gr = gb + (r3.xy + rf.xy - r3.z - rf.z) / re * relF;
     N = normalize(vec3(-gr.x, 1.0, -gr.y));
   }
 #endif
@@ -203,9 +201,13 @@ void main() {
   vec4 n3 = tri(p + 5.0, 17.0, tw, g3);
   vec4 n4 = tri(pr, 2.1, tw, g4);
   // close-up rock: two more octaves that only exist within a few metres, so the face in front of your hands stays sharp
-  vec3 g5, g6;
-  vec4 n5 = tri(p + 3.7, 0.46, tw, g5);
-  vec4 n6 = tri(pr + 1.3, 0.12, tw, g6);
+  // (further off both are finer than a pixel: there their average does, and it is not looked up at all in the far rings)
+  vec3 g5 = vec3(0.0), g6 = vec3(0.0);
+  vec4 nAv = textureLod(uRock, vec2(0.5), 12.0), n5 = nAv, n6 = nAv;
+#if !defined(T_MID) && !defined(T_FAR)
+  if (dist < 100.0) n5 = mix(tri(p + 3.7, 0.46, tw, g5), nAv, smoothstep(70.0, 100.0, dist));
+  if (dist < 30.0) n6 = mix(tri(pr + 1.3, 0.12, tw, g6), nAv, smoothstep(20.0, 30.0, dist));
+#endif
   float microF = 1.0 - smoothstep(5.0, 30.0, dist), microG = 1.0 - smoothstep(1.6, 9.0, dist);
   vec3 dgM = g5 * 1.15 * microF + g6 * 0.85 * microG;
   float farF = 1.0 - smoothstep(900.0, 3200.0, dist);
