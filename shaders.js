@@ -33,8 +33,34 @@ uniform vec3 uMoonCol;          // linear radiance of the moonlight
 uniform vec3 uLight;            // what throws the shadows: the sun by day, the moon at night
 uniform vec4 uPing;             // the last sonar ping: xyz where it was sent from, w when (uTime)
 
+uniform vec4 uFlare[2];          // burning flares: xyz where, w how bright (0 = none)
+uniform vec4 uFlareSh[6];       // what stands in their light and throws a shadow: xyz centre, w radius (0 = none)
+
+// The red light of a flare on a point p with normal N, less where something stands between the two.
+vec3 flareLight(vec3 p, vec3 N) {
+  vec3 sum = vec3(0.0);
+  for (int i = 0; i < 2; i++) {
+    if (uFlare[i].w <= 0.0) continue;
+    vec3 L = uFlare[i].xyz - p;
+    float d2 = dot(L, L);
+    if (d2 > 4900.0) continue;
+    float d = sqrt(d2);
+    L /= max(d, 1e-3);
+    float nl = dot(N, N) > 0.0 ? 0.3 + 0.7 * max(dot(N, L), 0.0) : 0.6, sh = 1.0;
+    for (int k = 0; k < 6; k++) {
+      vec4 s = uFlareSh[k];
+      if (s.w <= 0.0) continue;
+      vec3 c = s.xyz - p;
+      float t = clamp(dot(c, L), 0.0, d);
+      sh *= 0.25 + 0.75 * smoothstep(s.w * 0.5, s.w * 1.3, length(c - L * t));
+    }
+    sum += vec3(1.0, 0.2, 0.09) * uFlare[i].w * nl * sh / (1.0 + 0.03 * d2) * (1.0 - smoothstep(45.0, 70.0, d));
+  }
+  return sum;
+}
+
 // Light of the headlamp on a point p with normal N. Thin things (grass) pass N = vec3(0) and are lit from any side.
-vec3 lampLight(vec3 p, vec3 N) {
+vec3 headLamp(vec3 p, vec3 N) {
   if (uLamp.w <= 0.0) return vec3(0.0);
   vec3 L = uLamp.xyz - p;
   float d2 = dot(L, L), d = sqrt(d2);
@@ -45,6 +71,7 @@ vec3 lampLight(vec3 p, vec3 N) {
   float nl = dot(N, N) > 0.0 ? max(dot(N, L), 0.0) : 0.6;
   return vec3(1.0, 0.94, 0.82) * uLamp.w * cone * nl / (1.0 + 0.035 * d2) * (1.0 - smoothstep(50.0, 75.0, d));
 }
+vec3 lampLight(vec3 p, vec3 N) { return headLamp(p, N) + flareLight(p, N); }
 
 // Everything that lights the night: the headlamp, and the moon where the shadows (shd) let it through.
 vec3 nightLight(vec3 p, vec3 N, float shd) {

@@ -305,11 +305,12 @@ const U = {
   uCloudQ: { value: 0 }, uOrtho: { value: null }, uOrthoOn: { value: 0 },
   uAurora: { value: 0 }, uStarM: { value: new THREE.Matrix3() }, uPhobos: { value: new THREE.Vector4(0, -1, 0, 0) }, uDeimos: { value: new THREE.Vector4(0, -1, 0, 0) },
   uEuropa: { value: new THREE.Vector4() }, uGanymede: { value: new THREE.Vector4() }, uSunI: { value: 3 }, uPlume: { value: [new THREE.Vector4(), new THREE.Vector4()] }, uPlumeR: { value: new THREE.Vector4() }, uNightGlow: { value: 0 }, uLavaM: { value: null }, uJupMap: { value: null }, uMilky: { value: null }, uMilkyK: { value: 1 }, uJupReal: { value: 0 }, uPing: { value: new THREE.Vector4(0, 0, 0, -99) }, uLamp: { value: new THREE.Vector4() }, uLampDir: { value: new THREE.Vector3(0, 0, 1) },
+  uFlare: { value: [0, 1].map(() => new THREE.Vector4(0, 0, 0, 0)) }, uFlareSh: { value: [0, 1, 2, 3, 4, 5].map(() => new THREE.Vector4(0, 0, 0, 0)) },          // flares (modes.js) and what throws shadows in their light
   uHutA: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] },      // huts as boxes, for their shadows: x, z, cos, sin
   uHutB: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] },      // half length, half depth, floor height, height
 };
 // every material shares the cloud field (for cloud shadows), the aerial photo and the fresh-snow amount
-const pick = (...names) => Object.fromEntries([...names, 'uCloud', 'uWind', 'uCloudQ', 'uOrtho', 'uOrthoOn', 'uSnowAdd', 'uHutA', 'uHutB', 'uStarM', 'uPing', 'uLamp', 'uLampDir', 'uMoon', 'uMoonCol', 'uLight', 'uRelief', 'uRelC', 'uRelF'].map((n) => [n, U[n]]));
+const pick = (...names) => Object.fromEntries([...names, 'uCloud', 'uWind', 'uCloudQ', 'uOrtho', 'uOrthoOn', 'uSnowAdd', 'uHutA', 'uHutB', 'uStarM', 'uPing', 'uLamp', 'uLampDir', 'uFlare', 'uFlareSh', 'uMoon', 'uMoonCol', 'uLight', 'uRelief', 'uRelC', 'uRelF'].map((n) => [n, U[n]]));
 const HP = 'precision highp sampler2D;\n';
 // Footprints: the last steps, drawn into the snow by the terrain shader, and filled in again by a storm.
 const PRINTS = 64, printAt = { i: 0, stride: 0, x: 0, z: 0 };
@@ -1623,7 +1624,8 @@ function stepRover(dt) {          // at the wheel. The suit plugs into the rover
     const e = wayAhead(r, 9 + Math.abs(r.v) * 0.75);
     if (e !== null && Math.abs(e) < 1.9) { turn = clamp(-e * 2.6, -1, 1); if (Math.abs(e) > 0.22 && r.v > 6) th *= clamp(1.15 - Math.abs(e) * 1.4, 0.3, 1); if (!S.toldWay) { S.toldWay = true; toast('On the trail the rover steers itself while you hold forward', 3000); } }
   }
-  driveRover(r, { throttle: th, turn, brake: keys.has('Space') || !!pad.btn[0] || S.t < (S.brakeT || 0), fast: keys.has('ShiftLeft') || keys.has('ShiftRight') || touch.run || padRun() }, roverEnv, dt);
+  const flat = MODE.kind === 'hunted' && !MODE.drive(dt, Math.abs(r.v) > 0.5 || Math.abs(th) > 0.1); if (flat) th = 0;          // Hunted: the rover runs on what charge it has
+  driveRover(r, { throttle: th, turn, brake: flat || keys.has('Space') || !!pad.btn[0] || S.t < (S.brakeT || 0), fast: keys.has('ShiftLeft') || keys.has('ShiftRight') || touch.run || padRun() }, roverEnv, dt);
   S.yaw += Math.atan2(Math.sin(r.yaw - y0), Math.cos(r.yaw - y0));          // the view turns with the car; the mouse looks round from there
   S.pos.set(r.x, r.y, r.z); S.heading = r.yaw; S.slopeDeg = roverSlope(r.x, r.z); S.moveKind = 'drive'; S.moving = Math.abs(r.v) > 0.3; S.sprinting = false; S.surf = ''; S.grade = ''; S.stance = false; S.risk = 0; S.faceIn = 0;
   S.stamina = Math.min(stMax(), S.stamina + 14 * dt); S.health = Math.min(CFG.healthMax, S.health + 0.5 * dt);
@@ -2357,7 +2359,7 @@ function setGhost(g) {
   ghost.line = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0xffe9a8, transparent: true, opacity: 0.75, fog: false, depthWrite: false }));
   ghost.line.frustumCulled = false; ghost.line.renderOrder = 2; ghost.line.visible = track.show; scene.add(ghost.line);
 }
-function showCard(sign, title, text, button, eclipse = false) { $('eclipse').hidden = !eclipse; $('sumSign').textContent = sign; $('sumH').textContent = title; $('sumP').textContent = text; $('again').textContent = button; $('summit').classList.add('on'); $('toast').classList.remove('on'); $('find').classList.remove('on'); keys.clear(); if (document.exitPointerLock) document.exitPointerLock(); }
+function showCard(sign, title, text, button, eclipse = false) { $('eclipse').hidden = !eclipse; $('share').hidden = true; $('sumSign').textContent = sign; $('sumH').textContent = title; $('sumP').textContent = text; $('again').textContent = button; $('summit').classList.add('on'); $('toast').classList.remove('on'); $('find').classList.remove('on'); keys.clear(); if (document.exitPointerLock) document.exitPointerLock(); }
 const fmtTime = (ms) => { const t = ms / 1000; return `${Math.floor(t / 60)} min ${Math.floor(t % 60)} s`; };
 
 function updatePlayer(dt) {
@@ -2630,7 +2632,7 @@ function updatePlayer(dt) {
   if (U.uSun.value.y > 0.1 || SEA) S.warnLamp = false;
   else if (U.uSun.value.y < 0.0 && !S.lamp && !S.warnLamp) { S.warnLamp = true; toast(isTouch ? 'It is getting dark. Tap Lamp for your headlamp.' : 'It is getting dark. J switches your headlamp on.', 4200); }
   if (night && S.summited && !S.done && !SEA) S.nightSeen = true;
-  if (night && !inHut && !SEA && (OFF || p.y > 2400)) {
+  if (night && !inHut && !SEA && MODE.kind !== 'hunted' && (OFF || p.y > 2400)) {          // the hunted have other worries than the cold
     S.health -= 0.38 * (1 + storm) * dt;
     if (!S.warnNight) { S.warnNight = true; toast(OFF ? (isTouch ? `Night: ${WLD.night}. Your suit heater is draining you: get to a shelter.` : `Night: ${WLD.night}. Your suit heater is draining you: get to a shelter and rest (B).`) : isTouch ? 'Night. The cold is draining you: get to a hut.' : 'Night. The cold is draining you: get to a hut and bivouac (B).', 4600); }
     if (S.health <= 0) die(OFF ? 'Your suit heater gave out in the night. Back to your last anchor or post.' : 'You froze in the night. Back to your last anchor or post.');
@@ -3278,14 +3280,16 @@ function yetiPlace(cx, cz, rMin, rMax) {
     return;
   }
 }
-function roar() {
+function roar(pan = 0, vol = 1) {          // pan: -1 from the left … 1 from the right
   const ctx = wind.ctx; if (!ctx || wind.muted) return;
   try {
     const o = ctx.createOscillator(), g = ctx.createGain(), f = ctx.createBiquadFilter(), t = ctx.currentTime;
     o.type = 'sawtooth'; o.frequency.setValueAtTime(96, t); o.frequency.exponentialRampToValueAtTime(40, t + 1.4);
     f.type = 'lowpass'; f.frequency.value = 420;
-    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.35, t + 0.12); g.gain.exponentialRampToValueAtTime(0.001, t + 1.6);
-    o.connect(f); f.connect(g); g.connect(wind.master || ctx.destination); o.start(t); o.stop(t + 1.7);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.35 * vol, t + 0.12); g.gain.exponentialRampToValueAtTime(0.001, t + 1.6);
+    o.connect(f); f.connect(g);
+    if (pan && ctx.createStereoPanner) { const pn = ctx.createStereoPanner(); pn.pan.value = clamp(pan, -1, 1); g.connect(pn); pn.connect(wind.master || ctx.destination); } else g.connect(wind.master || ctx.destination);
+    o.start(t); o.stop(t + 1.7);
   } catch (e) { /* audio is optional */ }
 }
 // ground steeper than 40° stops it unless it is heading down the fall line (and then it may well fall)
@@ -3940,14 +3944,16 @@ function updateHazards(dt) {
 
 // ───────────────────────── sound: steps, breath, thunder ─────────────────────────
 const sfx = {
-  burst(type, freq, q, dur, vol, delay = 0, attack = 0.005) {
+  burst(type, freq, q, dur, vol, delay = 0, attack = 0.005, pan = 0) {
     const ctx = wind.ctx; if (!ctx || wind.muted || !wind.noise || ctx.state !== 'running') return;
     try {
       const t = ctx.currentTime + delay, src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
       src.buffer = wind.noise; src.loop = true; src.playbackRate.value = 0.8 + Math.random() * 0.4;
       f.type = type; f.frequency.value = freq * (0.9 + Math.random() * 0.2); f.Q.value = q;
       g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + attack); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      src.connect(f); f.connect(g); g.connect(wind.master); src.start(t, Math.random() * 0.8); src.stop(t + dur + 0.05);
+      src.connect(f); f.connect(g);
+      if (pan && ctx.createStereoPanner) { const pn = ctx.createStereoPanner(); pn.pan.value = clamp(pan, -1, 1); g.connect(pn); pn.connect(wind.master); } else g.connect(wind.master);
+      src.start(t, Math.random() * 0.8); src.stop(t + dur + 0.05);
     } catch (e) { /* audio is optional */ }
   },
   ping(freq, dur, vol, delay = 0) {
@@ -4010,9 +4016,9 @@ function toggleHelp(on) {
 // The other games on this ground (modes.js): Rescue and Hunted. They never touch the saved climb or the logbook.
 const MODE = makeModes({ THREE, S, CFG, U, $, toast, clamp, lerp, store, WID, OFF, SEA, AIRLESS, MARS, MOON, IO, GRAV, isTouch, hAt, hDraw, gradAt, isWater, blocked: yetiBlocked, hutPush, boulderPush,
   showCard, flash, sfx, roar, setWeather, teleport, wxSpeed, roped, onFixed, cardOn, yeti, buildYeti, buildClimber, buildCrawler, refreshTitle: () => refreshTitleSave(),
-  reset: () => { finds.seen.clear(); for (const f of finds.list) markFind(f, false); anchors.length = 0; syncAnchors(); S.anchorsLeft = CFG.anchors; S.day = newDay(1); S.falls = 0; S.slips = 0; S.rescues = 0; S.fatigue = 0; S.hurt = 0; S.tools = false; $('bAxe').classList.remove('active'); if (rover) resetRover(); },          // a fresh round: nothing carried over from the last
+  reset: () => { finds.seen.clear(); for (const f of finds.list) markFind(f, false); anchors.length = 0; syncAnchors(); S.anchorsLeft = CFG.anchors; S.day = newDay(1); S.falls = 0; S.slips = 0; S.rescues = 0; S.fatigue = 0; S.hurt = 0; S.tools = false; $('bAxe').classList.remove('active'); if (rover) { if (S.drive) leaveRover(); resetRover(); } },          // a fresh round: nothing carried over from the last
   lampOn: () => { S.lamp = true; $('bLamp').classList.add('active'); },
-  get scene() { return scene; }, get camera() { return camera; }, get POI() { return POI; }, get ROUTE() { return ROUTE; }, get SIZE() { return SIZE; } });
+  get scene() { return scene; }, get camera() { return camera; }, get rover() { return rover; }, get POI() { return POI; }, get ROUTE() { return ROUTE; }, get SIZE() { return SIZE; } });
 function bindInput() {
   addEventListener('keydown', (e) => {
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;          // browser shortcuts are not game keys
