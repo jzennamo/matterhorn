@@ -4,7 +4,7 @@ import * as T from './three.module.min.js';
 
 export const ROVER = {
   top: 18, fast: 26, reverse: 5,          // m/s
-  accel: 4.5, brake: 9,                   // m/s²
+  accel: 4.5, brake: 9, coast: 2.2, hard: 12,          // m/s²: drive (more from rest, less near top speed), brakes, rolling on with the foot off, and the most it will ever slow by
   maxDeg: 33, base: 2.3, track: 1.15,     // steepest ground it holds on (Mars and Io fit cleated wheels: see main.js); half the wheelbase is base / 2; half the track
   wheelR: 0.42, reach: 3.2,               // how close you must stand to climb aboard
 };
@@ -46,7 +46,7 @@ export function buildRover(accent = 0xe8601c) {
 }
 
 // Set it on the ground: the height is the mean of the four wheels', the tilt is the plane through them.
-const _f = new T.Vector3(), _r = new T.Vector3(), _u = new T.Vector3(), _m = new T.Matrix4(), _q = new T.Quaternion();
+const _f = new T.Vector3(), _r = new T.Vector3(), _u = new T.Vector3(), _m = new T.Matrix4(), _q = new T.Quaternion(), _q2 = new T.Quaternion(), _e = new T.Euler();
 export function groundUnder(r, hAt) {
   const s = Math.sin(r.yaw), c = Math.cos(r.yaw), L = ROVER.base / 2, W = ROVER.track, h = (a, b) => hAt(r.x + s * a + c * b, r.z + c * a - s * b);          // a: forward, b: to the model's +x
   const fp = h(L, W), fm = h(L, -W), bp = h(-L, W), bm = h(-L, -W);
@@ -55,35 +55,61 @@ export function groundUnder(r, hAt) {
   return (fp + fm + bp + bm) / 4;
 }
 export function poseRover(r, dt) {
-  if (!r.air) r.n.lerp(_u, Math.min(1, dt * 10)).normalize();
+  if (!r.air) r.n.lerp(_u, Math.min(1, dt * 8)).normalize();
   _f.set(Math.sin(r.yaw), 0, Math.cos(r.yaw)); _r.crossVectors(r.n, _f).normalize(); _f.crossVectors(_r, r.n);
-  _q.setFromRotationMatrix(_m.makeBasis(_r, r.n, _f)); r.group.quaternion.copy(_q); r.group.position.set(r.x, r.y, r.z);
+  _q.setFromRotationMatrix(_m.makeBasis(_r, r.n, _f));
+  const k = Math.min(1, dt * 5);          // the body on its springs: it leans out of a bend, squats under power and dips under the brakes
+  r.roll = (r.roll || 0) + (clamp((r.lat || 0) * 0.007, -0.075, 0.075) - (r.roll || 0)) * k; r.dip = (r.dip || 0) + (clamp(-(r.lon || 0) * 0.006, -0.05, 0.05) - (r.dip || 0)) * k;
+  r.group.quaternion.copy(_q).multiply(_q2.setFromEuler(_e.set(r.dip, 0, r.roll))); r.group.position.set(r.x, r.y, r.z);
   for (const w of r.wheels) { w.spin.rotation.x += r.v * dt / ROVER.wheelR; w.hub.rotation.y = w.front ? r.steer : -r.steer * 0.6; }          // all four wheels steer, as on the real one
 }
 
 // One step. throttle and turn: -1..1 (turn: + is right). env: hAt, slopeAt (degrees), g (m/s²), size, push(pos) → true if it hit something solid.
+// It drives like a light car on loose ground: quick off the mark, it rolls on when you lift off, the slope pulls at it, the steering
+// tightens up with speed (the tyres have only so much grip, and past it the tail steps out), and it eases off before ground too steep
+// to hold, rather than meeting a wall there.
 export function driveRover(r, inp, env, dt) {
-  const s0 = Math.sin(r.yaw), c0 = Math.cos(r.yaw);
-  r.stop = '';
+  const s0 = Math.sin(r.yaw), c0 = Math.cos(r.yaw), v0 = r.v, y0 = r.yaw;
+  r.stop = ''; r.drift = r.drift || 0;
   if (!r.air) {
-    const up = (env.hAt(r.x + s0 * 1.5, r.z + c0 * 1.5) - env.hAt(r.x - s0 * 1.5, r.z - c0 * 1.5)) / 3, th = inp.throttle;
-    const top = (inp.fast ? ROVER.fast : ROVER.top) * clamp(1 - Math.max(0, up * Math.sign(r.v || th)) * 1.0, 0.25, 1);          // slower uphill
-    const want = inp.brake ? 0 : th > 0 ? th * top : th * ROVER.reverse;
-    const rate = inp.brake || (th && Math.sign(want) !== Math.sign(r.v) && Math.abs(r.v) > 0.5) ? ROVER.brake : th ? ROVER.accel : 2.5;
-    r.v += clamp(want - r.v, -rate * dt, rate * dt);
-    const lim = 0.55 / (1 + Math.abs(r.v) * 0.16);          // less lock the faster you go
-    r.steer += (-inp.turn * lim - r.steer) * Math.min(1, dt * 6);
-    r.yaw += r.v * Math.tan(r.steer) * 1.6 / ROVER.base * dt;
-  }
-  const s = Math.sin(r.yaw), c = Math.cos(r.yaw), dir = Math.sign(r.v), nx = clamp(r.x + s * r.v * dt, 40, env.size - 40), nz = clamp(r.z + c * r.v * dt, 40, env.size - 40);
-  if (dir && !r.air) {          // too steep ahead: it stops short, uphill or down, and can always back out the way it came
-    const look = 1.6 + Math.abs(r.v) * 0.12, here = env.slopeAt(r.x, r.z), next = env.slopeAt(r.x + s * dir * look, r.z + c * dir * look);
-    const high = r.y > r.ceil && env.hAt(r.x + s * dir * look, r.z + c * dir * look) > r.y + 0.05;
-    if (high || (next > r.maxDeg && next > here - 0.2)) { r.v *= Math.exp(-14 * dt); if (Math.abs(r.v) < 1.2) { r.v = 0; r.stop = high ? 'high' : 'steep'; } if (r.stop) { r.y = groundUnder(r, env.hAt); poseRover(r, dt); return; } }
-  }
-  r.x = nx; r.z = nz;
+    const up = (env.hAt(r.x + s0 * 1.5, r.z + c0 * 1.5) - env.hAt(r.x - s0 * 1.5, r.z - c0 * 1.5)) / 3, th = inp.throttle, dir = Math.sign(r.v || th);
+    let top = (inp.fast ? ROVER.fast : ROVER.top) * clamp(1 - Math.max(0, up * dir) * 1.0, 0.25, 1), hold = 1e9, why = '';          // slower uphill
+    if (dir) {          // ground too steep to hold on, or the end of the radio link, ahead: the speed it may still carry there falls to nothing
+      const here = env.slopeAt(r.x, r.z), reach = 2.2 + r.v * r.v / (2 * ROVER.hard);
+      for (const k of [0.3, 0.65, 1]) {
+        const d = Math.max(1.6, reach * k), x = r.x + s0 * dir * d, z = r.z + c0 * dir * d, sl = env.slopeAt(x, z), high = r.y > r.ceil && env.hAt(x, z) > r.y + 0.05;
+        if (!high && !(sl > r.maxDeg - 7 && sl > here - 0.2)) continue;
+        const room = Math.max(0, d - 1.6), lim = high || sl >= r.maxDeg ? Math.sqrt(2 * ROVER.hard * room * 0.8) : Math.max((r.maxDeg - sl) / 7 * ROVER.top, Math.sqrt(2 * ROVER.hard * room * 0.8));
+        if (lim < hold) { hold = lim; why = high ? 'high' : 'steep'; }
+      }
+    }
+    top = Math.min(top, hold);
+    const want = inp.brake ? 0 : th > 0 ? th * top : th * Math.min(ROVER.reverse, hold);
+    const over = Math.abs(r.v) > hold + 0.05 && Math.sign(r.v) === dir, turning = th && Math.sign(want) !== Math.sign(r.v) && Math.abs(r.v) > 0.5;
+    const rate = over ? ROVER.hard : inp.brake || turning ? ROVER.brake : th ? ROVER.accel * (1.6 - 0.9 * Math.min(1, Math.abs(r.v) / ROVER.top)) : ROVER.coast;          // most pull from rest
+    r.v += clamp((over ? Math.sign(r.v) * hold : want) - r.v, -rate * dt, rate * dt);
+    if ((th || Math.abs(r.v) > 0.4) && !inp.brake && !over) r.v -= env.g * 0.35 * up / Math.sqrt(1 + up * up) * dt;          // the slope pulls at it while it rolls; at rest the brakes hold
+    if (hold < 0.6 && Math.abs(r.v) < 0.6 && Math.sign(r.v || th) === dir) { r.v = 0; r.stop = why; }
+    // steering: full lock at a crawl; at speed, no more turn than the tyres can hold
+    const av = Math.abs(r.v), grip = 14 + 0.5 * env.g, geo = 0.55 / (1 + av * 0.06), lock = Math.min(geo, Math.atan(grip * ROVER.base / (1.6 * Math.max(av * av, 1))));
+    r.steer += (-inp.turn * lock - r.steer) * Math.min(1, dt * (Math.abs(inp.turn) > 0.05 ? 5 : 8));
+    const w = r.v * Math.tan(r.steer) * 1.6 / ROVER.base; r.yaw += w * dt;
+    const sat = clamp((geo - lock) / geo, 0, 1) * Math.abs(inp.turn) * clamp((av - 9) / 9, 0, 1) * (inp.brake ? 1.6 : 1);          // asked for more than there is: the tail slides
+    r.drift = clamp(r.drift + w * dt * 0.55 * sat - r.drift * Math.min(1, dt * 3.2), -0.32, 0.32);
+    r.lat = w * r.v; r.lon = (r.v - v0) / Math.max(dt, 1e-3);
+  } else { r.lat = 0; r.lon = 0; }
+  const s = Math.sin(r.yaw - r.drift), c = Math.cos(r.yaw - r.drift);
+  if (r.stop) { r.y = groundUnder(r, env.hAt); poseRover(r, dt); return; }
+  r.x = clamp(r.x + s * r.v * dt, 40, env.size - 40); r.z = clamp(r.z + c * r.v * dt, 40, env.size - 40);
   const p = { x: r.x, y: r.y, z: r.z };
-  if (env.push(p)) { const d = Math.hypot(p.x - r.x, p.z - r.z); r.x = p.x; r.z = p.z; if (d > 0.002) { r.v *= Math.exp(-10 * dt); r.stop = 'hit'; } }
+  if (env.push(p)) {          // a hut or a big stone: it glances off, and only a square hit stops it
+    const px = p.x - r.x, pz = p.z - r.z, d = Math.hypot(px, pz); r.x = p.x; r.z = p.z;
+    if (d > 0.002) {
+      const dir = Math.sign(r.v) || 1, head = clamp(-(px * s + pz * c) * dir / d, 0, 1), side = (px * c - pz * s) / d;          // how square the hit was; which side the push came from
+      r.v *= Math.exp(-(1.5 + 8 * head * head) * dt); if (!r.air) r.yaw += side * dir * (1 - head) * Math.min(1.2, Math.abs(r.v) * 0.12) * dt;
+      if (head > 0.7 && Math.abs(r.v) < 1.5) r.stop = 'hit';
+    }
+  }
   const gy = groundUnder(r, env.hAt);
   if (r.air) {
     r.vy -= env.g * dt; r.y += r.vy * dt;
@@ -93,5 +119,6 @@ export function driveRover(r, inp, env, dt) {
     if (Math.abs(r.v) > 7 && fallY > gy + 0.03) { r.air = true; r.y = fallY; r.vy -= env.g * dt; }          // over a crest at speed, all four wheels leave the ground
     else { r.y = Math.abs(gy - r.y) > 2 ? gy : r.y + (gy - r.y) * Math.min(1, dt * 18); r.vy += (vy - r.vy) * Math.min(1, dt * 12); }
   }
+  r.dyaw = r.yaw - y0;
   poseRover(r, dt);
 }

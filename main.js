@@ -2,12 +2,13 @@
 import * as THREE from './three.module.min.js';
 import * as SH from './shaders.js';
 import * as SH2 from './shaders2.js';
-import { buildClimber, buildYeti, buildHands, buildIbex, buildSheep, buildMarmot, buildChough, buildButterflies, buildBlob } from './figures.js';
+import { buildClimber, buildYeti, buildCrawler, buildHands, buildIbex, buildSheep, buildMarmot, buildChough, buildButterflies, buildBlob } from './figures.js';
 import { makePost } from './post.js';
 import { pad, pollPad, connectJoyCon, bluetoothOK, padConnected, padName, parseReport } from './pad.js';
 import { WLD, WID, WORLDS, goWorld } from './world.js';
 import { makeSea, makeWrecks } from './sea.js';
 import { ROVER, buildRover, driveRover, poseRover, groundUnder } from './rover.js';
+import { makeModes } from './modes.js';
 import { findTrail, setPosts, worstDrop } from './route.js';
 import { FINDS, buildFind } from './finds.js';
 const MARS = !!WLD.mars, MOON = !!WLD.moon, IO = !!WLD.io, SEA = !!WLD.sea, AIRLESS = MOON || IO, OFF = MARS || AIRLESS || SEA, GRAV = WLD.g;          // which world (OFF: anywhere but Earth, in a suit), and its gravity in Earth gravities
@@ -1101,7 +1102,7 @@ function padAction(i) {
   else if (i === 3) toggleTools();
   else if (i === 4) toggleGait();
   else if (i === 5) toggleLamp();
-  else if (i === 6) { if (S.tree || S.nearTree || S.drive || roverNear()) toggleTree(); else bivouac(); }
+  else if (i === 6) { if (MODE.kind !== 'climb') MODE.action(); else if (S.tree || S.nearTree || S.drive || roverNear()) toggleTree(); else bivouac(); }
   else if (i === 10) { padRunLock = !padRunLock; toast(padRunLock ? 'Running' : 'Walking', 1200); }
   else if (i === 11 || i === 12) toggleView();
 }
@@ -2065,7 +2066,7 @@ else if (AIRLESS) for (const k in WX) WX[k] = { name: 'Vacuum', cloud: 0, dim: 0
 const WX_ORDER = ['clear', 'fair', 'overcast', 'sea', 'storm'];
 const WX_NEXT = { clear: ['fair', 'fair', 'sea'], fair: ['clear', 'clear', 'overcast'], overcast: ['fair', 'storm', 'storm'], sea: ['clear', 'fair'], storm: ['overcast', 'fair'] };
 function setWeather(k, manual, dur) { S.wx = k; S.wxTimer = dur || (manual ? 400 : 100 + Math.random() * 160); if (manual) S.wxQ.length = 0; wxFill(); if (AIRLESS) { if (manual) toast(WX[k].msg); } else if (!(MARS && k === 'sea' && S.pos.y > 300)) toast(WX[k].msg); }
-const cycleWeather = () => SEA ? sonarPing() : setWeather(WX_ORDER[(WX_ORDER.indexOf(S.wx) + 1) % WX_ORDER.length], true);
+const cycleWeather = () => SEA ? sonarPing() : MODE.no('weather') ? null : setWeather(WX_ORDER[(WX_ORDER.indexOf(S.wx) + 1) % WX_ORDER.length], true);
 const keys = new Set();
 const touch = { run: false, mx: 0, mz: 0, moveId: null, lookId: null, ox: 0, oy: 0, lx: 0, ly: 0 };
 let POI = [], TP = [];
@@ -2131,6 +2132,7 @@ function toggleRappel() {
   toast(isTouch ? 'On the rope. Push forward to brake, Rope to let go' : 'On the rope. W brakes, R lets go', 3200);
 }
 function toggleTree() {            // C: onto the trunk of the tree you are standing at, or let go of it
+  if (S.mode === 'play' && !SEA && MODE.no('tree')) return;
   if (rover) return toggleRover();
   if (SEA) return;
   if (S.mode !== 'play' || S.fall || S.deep || S.rap || S.air) return;
@@ -2184,16 +2186,17 @@ function jump() {
 // Dying is being rescued, and a rescue costs: hours gone from the day (so the dark and the weather come sooner), and a hurt that takes
 // strength off the top until a night in a hut. Without a price, nothing the mountain does to you matters.
 function die(msg) {
-  const firstHurt = S.real && !S.hurt;
-  S.rescues++; if (S.real) S.hurt = Math.min(CFG.hurtMax, S.hurt + CFG.hurtPer);          // the hurt is part of Real fatigue: Forgiving keeps its promise of a full bar
-  S.moonT += CFG.rescueHours / 24; S.hour = (S.hour + CFG.rescueHours) % 24;
-  toast(`${msg} The rescue cost you ${CFG.rescueHours} hours${!S.real ? '' : firstHurt ? ', and you are hurt: less strength until you sleep at a hut' : ', and you are hurt again'}.`, firstHurt ? 7500 : 5200);
+  const firstHurt = S.real && !S.hurt, game = MODE.kind !== 'climb';          // in Rescue and Hunted there is no one to come for you, and no hours to lose
+  S.rescues++; if (S.real && !game) S.hurt = Math.min(CFG.hurtMax, S.hurt + CFG.hurtPer);          // the hurt is part of Real fatigue: Forgiving keeps its promise of a full bar
+  if (!game) { S.moonT += CFG.rescueHours / 24; S.hour = (S.hour + CFG.rescueHours) % 24; }
+  toast(game ? msg : `${msg} The rescue cost you ${CFG.rescueHours} hours${!S.real ? '' : firstHurt ? ', and you are hurt: less strength until you sleep at a hut' : ', and you are hurt again'}.`, firstHurt ? 7500 : 5200);
   S.lunge = null; S.sunk = false; S.rap = null; S.tree = null; S.tumble = null; S.pos.copy(S.respawn);
   { const q = ROUTE.find((o) => Math.hypot(o.x - S.pos.x, o.z - S.pos.z) < 3); if (q && !anchors.some((a) => a.distanceTo(S.pos) < 3)) { const a = new THREE.Vector3(q.x, q.y + 0.9, q.z); a.t = S.t; a.post = true; anchors.push(a); if (anchors.length > CFG.anchors + 4) anchors.shift(); syncAnchors(); } }          // they leave you tied to the post
   S.health = CFG.healthMax * 0.7; S.stamina = stMax(); S.air = false; S.vy = 0; S.camPos.set(0, 0, 0); flash(1);
+  if (game) MODE.died();
 }
 function toggleView() { if (S.mode !== 'play') return; S.fp = !S.fp; PREF.third = !S.fp; applyPrefs(); S.camPos.set(0, 0, 0); toast(S.fp ? (isTouch ? 'First person · GPS button shows where you are' : 'First person · Q takes out the GPS') : 'Third person', S.fp ? 3200 : 1400); }
-function toggleFly() { if (S.mode === 'play') { S.mode = 'fly'; S.flyPos.copy(camera.position); } else if (S.mode === 'fly') { S.mode = 'play'; S.camPos.set(0, 0, 0); } }
+function toggleFly() { if (S.mode === 'play' && MODE.no('fly')) return; if (S.mode === 'play') { S.mode = 'fly'; S.flyPos.copy(camera.position); } else if (S.mode === 'fly') { S.mode = 'play'; S.camPos.set(0, 0, 0); } }
 const lastAnchor = () => anchors[anchors.length - 1];
 const roped = () => { const a = lastAnchor(); return a && a.distanceTo(S.pos) < CFG.ropeLen ? a : null; };
 
@@ -2285,6 +2288,7 @@ function toSunChange() {          // on the Moon and Io: on to the next sunset o
 }
 function bivouac() {
   if (S.mode !== 'play' || S.fall || S.rap) return;
+  if (MODE.no('sleep')) return;
   if (S.drive) return toast('Get out of the rover first', 1800);
   const hut = POI.find((q) => q.hut && Math.hypot(q.x - S.pos.x, q.z - S.pos.z) < 30);
   const night = U.uSun.value.y < -0.03 && !SEA;
@@ -2506,6 +2510,7 @@ function updatePlayer(dt) {
     S.sprinting = sprint && (kind === 'walk' || kind === 'steep') && S.stamina > 1;
     let v = kind === 'swim' ? 1.7 : kind === 'sink' ? 0.9 : kind === 'walk' ? (S.sprinting ? CFG.sprint : CFG.walk) : kind === 'steep' ? (S.sprinting ? CFG.sprint * 0.62 : CFG.walk * 0.80) : kind === 'scramble' ? CFG.scramble : CFG.climb;
     if (kind === 'scramble' && grade < -0.3) v *= 1.4;                    // quicker on the way down
+    v *= MODE.speedK();                                                   // roped to someone hurt: their pace
     if (kind === 'ice') v = S.tools ? 2.0 : 1.1;
     else if (kind === 'steep' && sf.ice) v *= 0.70;                       // crampons on firn: steady, not quick
     else if (S.tools && (kind === 'scramble' || kind === 'climb' || (kind === 'steep' && !sf.snow))) v *= 0.75;        // crampons skate on rock
@@ -2951,7 +2956,7 @@ const clockRate = (sunY) => PREF.time / 3600 * (sunY < -0.08 && PREF.nightFast ?
 function updateSky(dt) {
   if (S.mode !== 'title' || !reduceMotion) {
     let rate = clockRate(U.uSun.value.y);
-    if (keys.has('KeyT')) rate = 1.6; if (keys.has('KeyG')) rate = -1.6;
+    if (MODE.kind !== 'climb') rate = MODE.rate(rate); else { if (keys.has('KeyT')) rate = 1.6; if (keys.has('KeyG')) rate = -1.6; }
     if (S.mode === 'title') rate = 0;
     S.hour = (S.hour + rate * dt + 24) % 24; S.moonT += rate * dt / 24;
   }
@@ -3607,6 +3612,7 @@ function updateHUD() {
     }
     y.el.style.opacity = show ? 1 : 0;
   }
+  if (MODE.kind !== 'climb') MODE.hud();
   if (OFF) updateVisor(p);
   $('bTree').textContent = rover ? 'Drive' : 'Tree'; $('bTree').style.display = S.mode === 'play' && (S.nearTree || S.tree || S.drive || roverNear()) ? '' : 'none';
   // waypoint tags
@@ -3762,7 +3768,7 @@ function setPause(on) {
 const SAVE_KEY = WID === 'matterhorn' ? 'mh-climb-v1' : `mh-climb-${WID}-v1`;          // each world keeps its own climb
 const newDay = (n) => ({ n, up: 0, down: 0, dist: 0, hi: 0, falls0: S.falls, placed: 0, back: 0, ms: 0 });
 function saveGame() {
-  if (S.mode === 'title' || !S.started) return false;
+  if (S.mode === 'title' || !S.started || MODE.kind !== 'climb') return false;          // the other games leave the saved climb alone
   if (S.fall || S.air || S.rap || S.tree || S.deep) return false;            // only ever save a spot you can stand on
   const r1 = (v) => Math.round(v * 10) / 10, v3 = (v) => [r1(v.x), r1(v.y), r1(v.z)], P = track.pts, pts = [];
   let carry = false;
@@ -3815,8 +3821,10 @@ function refreshTitleSave() {
   const ll = logLine(); $('logInfo').hidden = !ll; $('logInfo').textContent = ll;
   $('continue').hidden = !d; $('saveInfo').hidden = !d; $('start').classList.toggle('second', !!d); $('start').textContent = d ? 'New climb' : 'Start climbing';
   if (d) $('saveInfo').textContent = `Saved climb: day ${(d.day && d.day.n) || 1}, ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}, at ${(d.alt || 0).toLocaleString('en').replace(',', ' ')} m${d.summited ? ', summit done' : ''} · ${d.real ? 'real fatigue' : 'forgiving stamina'}`;
+  MODE.title();
 }
 function newClimb() {
+  if (MODE.kind !== 'climb') return startGame();          // the saved climb stays as it is
   if (readSave() && !newClimb.armed) {            // two presses to throw a saved climb away
     newClimb.armed = true; $('start').textContent = 'Erase saved climb?';
     setTimeout(() => { newClimb.armed = false; if (S.mode === 'title') refreshTitleSave(); }, 4000);
@@ -3999,6 +4007,12 @@ function toggleHelp(on) {
   el.classList.toggle('on', show); el.setAttribute('aria-hidden', String(!show));
   if (show) { keys.clear(); if (document.exitPointerLock) document.exitPointerLock(); $('helpClose').focus(); }
 }
+// The other games on this ground (modes.js): Rescue and Hunted. They never touch the saved climb or the logbook.
+const MODE = makeModes({ THREE, S, CFG, U, $, toast, clamp, lerp, store, WID, OFF, SEA, AIRLESS, MARS, MOON, IO, GRAV, isTouch, hAt, hDraw, gradAt, isWater, blocked: yetiBlocked, hutPush, boulderPush,
+  showCard, flash, sfx, roar, setWeather, teleport, wxSpeed, roped, onFixed, cardOn, yeti, buildYeti, buildClimber, buildCrawler, refreshTitle: () => refreshTitleSave(),
+  reset: () => { finds.seen.clear(); for (const f of finds.list) markFind(f, false); anchors.length = 0; syncAnchors(); S.anchorsLeft = CFG.anchors; S.day = newDay(1); S.falls = 0; S.slips = 0; S.rescues = 0; S.fatigue = 0; S.hurt = 0; S.tools = false; $('bAxe').classList.remove('active'); if (rover) resetRover(); },          // a fresh round: nothing carried over from the last
+  lampOn: () => { S.lamp = true; $('bLamp').classList.add('active'); },
+  get scene() { return scene; }, get camera() { return camera; }, get POI() { return POI; }, get ROUTE() { return ROUTE; }, get SIZE() { return SIZE; } });
 function bindInput() {
   addEventListener('keydown', (e) => {
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;          // browser shortcuts are not game keys
@@ -4010,6 +4024,7 @@ function bindInput() {
     if (cardOn()) { if (e.code === 'Escape' || (e.code === 'Enter' && document.activeElement !== $('eclipse'))) { $('summit').classList.remove('on'); pauseAt = performance.now(); e.preventDefault(); } return; }
     keys.add(e.code);
     if (S.mode === 'title') { if (e.code === 'KeyK' || e.code === 'Slash' || e.code === 'F1') { toggleHelp(); e.preventDefault(); } return; }
+    if (MODE.kind !== 'climb' && MODE.key(e.code)) { e.preventDefault(); return; }
     if (e.code === 'KeyE') placeAnchor();
     else if (e.code === 'Space') jump();
     else if (e.code === 'KeyV') toggleView();
@@ -4038,6 +4053,7 @@ function bindInput() {
   let drag = false;
   canvas.addEventListener('mousedown', () => {
     if (S.mode === 'title' || isTouch) return; drag = true;
+    if (MODE.kind === 'hunted' && document.pointerLockElement === canvas) MODE.action();          // a click fires, once the mouse is the view
     try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (e) { /* drag-look still works */ }
   });
   addEventListener('mouseup', () => (drag = false));
@@ -4059,7 +4075,7 @@ function bindInput() {
   const end = (e) => { for (const t of e.changedTouches) { if (t.identifier === touch.moveId) { touch.moveId = null; touch.mx = touch.mz = 0; stick.classList.remove('on'); nub.style.transform = ''; } if (t.identifier === touch.lookId) touch.lookId = null; } };
   canvas.addEventListener('touchend', end); canvas.addEventListener('touchcancel', end);
   $('bAnchor').addEventListener('click', () => placeAnchor());
-  $('bFly').addEventListener('click', toggleFly);
+  $('bFly').addEventListener('click', toggleFly); $('bFire').addEventListener('click', () => MODE.action());
   $('bJump').addEventListener('click', jump);
   $('bView').addEventListener('click', toggleView);
   $('bRun').addEventListener('click', () => { touch.run = !touch.run; $('bRun').classList.toggle('active', touch.run); });
@@ -4098,6 +4114,7 @@ function bindInput() {
   let savedReal = false; try { savedReal = localStorage.getItem('mh-real-fatigue') === '1'; } catch (e) { /* storage may be unavailable */ }
   setStaminaMode(savedReal, false);
   $('again').addEventListener('click', () => $('summit').classList.remove('on'));
+  MODE.init();
   $('eclipse').addEventListener('click', () => { $('summit').classList.remove('on'); waitForEclipse(); });
 }
 
@@ -4108,6 +4125,7 @@ function startGame(saved) {
   S.mode = 'play'; S.started = true; S.paused = false; S.playMs = 0; S.summited = false; S.done = false; S.falls = 0; S.slips = 0; S.rescues = 0; S.jumped = false; S.toldPost = false; S.drive = false; S.hurt = 0; S.toldAnchor = false; S.upright = false; $('bGait').classList.remove('active'); S.lamp = SEA; S.warnLamp = false; $('bLamp').classList.toggle('active', SEA); S.moonT = 0; S.anchorsUsed = 0; S.anchorsBack = 0; S.nights = 0; S.nightSeen = false; S.fatigue = 0; S.fatWarn = 100; S.spentOut = false;
   S.wxQ.length = 0; wxFill(); S.verglas = 0; S.buzz = 0; S.atHut = true; S.saveT = 0;
   S.fp = !PREF.third;
+  if (MODE.kind !== 'climb') { MODE.begin(); return; }          // Rescue or Hunted: its own start, and nothing is saved
   if (saved) { restoreGame(saved); toast(AIRLESS ? `Climb resumed: day ${S.day.n}` : `Climb resumed: day ${S.day.n}, ${fmtHM(S.hour)}`, 4200); return; }
   const s = POI[0], q0 = ROUTE[1] || POI[3]; teleport([s.x + 8, s.z + 8], [q0.x, q0.z]); S.pitch = 0.02;
   finds.seen.clear(); for (const f of finds.list) markFind(f, false);
@@ -4171,7 +4189,7 @@ function tick(dt) {
   }
   updateFatigue(dt);
   trackRecord();
-  updateYeti(dt); updateFinds(); if (SEA) updateBlip();
+  updateYeti(dt); MODE.update(dt); updateFinds(); if (SEA) updateBlip();
   if (rover) { updateDust(dt); rover.group.visible = S.mode !== 'title'; if (S.drive && S.mode !== 'play') motor(0); }
   if (!OFF) updateFauna(dt);
   if (sea) updateSea(dt);
@@ -4331,7 +4349,7 @@ async function boot() {
     $('status').textContent = OFF ? `${Math.round(SIZE * SIZE / 1e6)} km² of ${WLD.body} · ${WLD.credits} · stars: Yale Bright Star Catalogue${SEA ? '' : ' · Milky Way: NASA/GSFC SVS from ESA/Gaia/DPAC'}` : `${nTrees.toLocaleString('en')} trees · 64 km² of swissALTI3D terrain · aerial photo SWISSIMAGE © swisstopo · stars: Yale Bright Star Catalogue · Milky Way: NASA/GSFC SVS from ESA/Gaia/DPAC · paths © OpenStreetMap contributors · far relief: Mapzen/AWS terrain tiles`;
     $('start').disabled = false; $('continue').disabled = false; document.body.classList.add('ready');
     if (innerWidth < 900) $('keys').classList.remove('on');
-    window.__game = { worstDrop, finds, fixed, onFixed, signs: () => signs, rover: () => rover, toggleRover, roverNear, parkRover, postNear, looseAt, riserAt, die, bivouac, readLog, ghost, sea: () => sea, wrecks: () => wrecks, seen, sonarPing, terrDebug: () => ({ terrWarm, terrState }), HOLD, updateHolds, PLANETS, planetsAt, planetLine, sats, meteors, spawnSat, spawnMeteor, slabAt, _rel, noiseA, hAt, hBase, hDraw, relAmt, relief, rock, localSlope, fauna, faunaManage, faunaSpot, pad, padStep, parseReport, padStatus, moon, moonName, updateMoon, U, toggleLamp, updateStars, starPts: () => starPts, boulderCell, boulderPush, toggleGait, post: () => post, scene, drone, gfxTier, applyGfx, huts, hutPush, S, U, POI, CFG, hAt, teleport, renderer, camera, startGame, route, keys, anchors, placeAnchor, step: updatePlayer, yeti, stepYeti: updateYeti, yetiPlace, lakes, waterLevelAt, setWeather, TP, tick, toggleTree, nearestTree, setStaminaMode, stMax, saveGame, readSave, restoreGame, setPause, PREF, applyPrefs, forecast, updateHazards, sfx, wind, track, SAVE_KEY, store, refreshTitleSave, newClimb, bivouac2: bivouac, treeGrid, jump, toggleTools, bivouac, toggleHelp, surfaceAt, localSlope, climber, fpRig, snowMat, toggleRappel, gps, track, toggleGPS, toggleTrack, gpsZoom, toggleView, trackRecord, printAt };
+    window.__game = { MODE, worstDrop, finds, fixed, onFixed, signs: () => signs, rover: () => rover, toggleRover, roverNear, parkRover, postNear, looseAt, riserAt, die, bivouac, readLog, ghost, sea: () => sea, wrecks: () => wrecks, seen, sonarPing, terrDebug: () => ({ terrWarm, terrState }), HOLD, updateHolds, PLANETS, planetsAt, planetLine, sats, meteors, spawnSat, spawnMeteor, slabAt, _rel, noiseA, hAt, hBase, hDraw, relAmt, relief, rock, localSlope, fauna, faunaManage, faunaSpot, pad, padStep, parseReport, padStatus, moon, moonName, updateMoon, U, toggleLamp, updateStars, starPts: () => starPts, boulderCell, boulderPush, toggleGait, post: () => post, scene, drone, gfxTier, applyGfx, huts, hutPush, S, U, POI, CFG, hAt, teleport, renderer, camera, startGame, route, keys, anchors, placeAnchor, step: updatePlayer, yeti, stepYeti: updateYeti, yetiPlace, lakes, waterLevelAt, setWeather, TP, tick, toggleTree, nearestTree, setStaminaMode, stMax, saveGame, readSave, restoreGame, setPause, PREF, applyPrefs, forecast, updateHazards, sfx, wind, track, SAVE_KEY, store, refreshTitleSave, newClimb, bivouac2: bivouac, treeGrid, jump, toggleTools, bivouac, toggleHelp, surfaceAt, localSlope, climber, fpRig, snowMat, toggleRappel, gps, track, toggleGPS, toggleTrack, gpsZoom, toggleView, trackRecord, printAt };
     requestAnimationFrame(frame);
   } catch (err) {
     console.error(err);

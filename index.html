@@ -165,6 +165,12 @@ body.suit #gps .gBtns button { background: rgba(20,60,55,.35); border-color: rgb
 .tag b { display: block; font-weight: 700; font-size: 15px; text-transform: uppercase; }
 .tag span { color: var(--wander); font-variant-numeric: tabular-nums; }
 .tag.yeti b, .tag.yeti span { color: #ff5a5a; }
+#bFire, #aim { display: none; }
+body.special #bFire { display: inline-block; background: rgba(170,40,30,.6); }
+body.special #bFly, body.special #bSleep { display: none; }
+body.game-hunted #fc { display: none; }
+body.game-hunted.playing #aim { display: block; position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; border: 2px solid rgba(255,120,90,.85); border-radius: 50%; box-shadow: 0 0 4px rgba(0,0,0,.7); }
+body.game-hunted.playing #aim::after { content: ""; position: absolute; left: 50%; top: 50%; width: 3px; height: 3px; margin: -1.5px 0 0 -1.5px; background: #fff; border-radius: 50%; }
 .tag.yeti::after { border-top-color: #ff5a5a; }
 .tag::after { content: ""; display: block; width: 0; height: 0; margin: 4px auto 0; border: 6px solid transparent; border-top-color: var(--wander); border-bottom: 0; }
 
@@ -230,6 +236,7 @@ body.suit #gps .gBtns button { background: rgba(20,60,55,.35); border-color: rgb
 
 <div id="hud">
   <div id="tags"></div>
+  <div id="aim"></div>
   <div class="corner tl">
     <div id="altBox"><span id="alt">2 576</span><small id="altUnit">m ü. M.</small></div>
     <div id="place">Schwarzsee</div>
@@ -258,6 +265,7 @@ body.suit #gps .gBtns button { background: rgba(20,60,55,.35); border-color: rgb
   <div class="corner br">
     <div id="keys" class="plate on"><kbd>K</kbd><span>all controls</span><kbd>X</kbd><span>crampons and ice axe</span><kbd>E · R</kbd><span>anchor · abseil</span></div>
     <div id="touchBtns">
+      <button class="tbtn" id="bFire" type="button">Fire</button>
       <button class="tbtn" id="bJump" type="button">Jump</button>
       <button class="tbtn" id="bRun" type="button">Run</button>
       <button class="tbtn" id="bView" type="button">View</button>
@@ -309,6 +317,12 @@ body.suit #gps .gBtns button { background: rgba(20,60,55,.35); border-color: rgb
     <h1 id="tH1">Matter&shy;horn</h1>
     <p id="tLede">Walk from the Schwarzsee meadows to the Hörnli hut, climb the Hörnligrat to the summit, and get back down to the hut before dark. The terrain is the real mountain, from the Swiss federal survey.</p>
     <div class="facts" id="tFacts"><span>Start <b>2 576 m</b></span><span>Summit <b>4 476 m</b></span><span>Ridge grade <b>AD</b></span><span>First ascent <b>1865</b></span></div>
+    <div class="mode games" role="radiogroup" aria-label="Game">
+      <span class="mlabel">Game</span>
+      <button type="button" class="mbtn on" data-game="climb" role="radio" aria-checked="true">Climb</button>
+      <button type="button" class="mbtn" data-game="rescue" data-on="matterhorn" role="radio" aria-checked="false">Rescue</button>
+      <button type="button" class="mbtn" data-game="hunted" role="radio" aria-checked="false">Hunted</button>
+    </div>
     <div class="mode" role="radiogroup" aria-label="Stamina mode">
       <span class="mlabel">Stamina</span>
       <button type="button" class="mbtn on" id="modeEasy" role="radio" aria-checked="true">Forgiving</button>
@@ -377,6 +391,7 @@ body.suit #gps .gBtns button { background: rgba(20,60,55,.35); border-color: rgb
       <section><h3>Seeing and finding the way</h3><dl>
         <dt>V <i>· View</i></dt><dd>First person (the default) or third person. Your choice is remembered.</dd>
         <dt>F <i>· Drone</i></dt><dd>Free camera. Space and C go up and down, Shift is fast.</dd>
+        <dt>F <i>· Rescue, Hunted</i></dt><dd>In Rescue: shout for the casualty, then rope up with them (or unrope). In Hunted: fire a flare where the circle is; a click fires too. There is no drone, sleep or weather key in these two games.</dd>
         <dt>Q <i>· GPS</i></dt><dd>Hand-held map with trails, the route, huts and your position.</dd>
         <dt>[ ] <i>· − +</i></dt><dd>Zoom the GPS map.</dd>
         <dt>L <i>· Track</i></dt><dd>Blue line on the ground along the way you came.</dd>
