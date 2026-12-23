@@ -289,6 +289,35 @@ function grain(kind) {                    // small tiling canvas used as colour 
   const t = new T.CanvasTexture(cv); t.wrapS = t.wrapT = T.RepeatWrapping; t.colorSpace = T.SRGBColorSpace; return t;
 }
 
+// The things that hunt on the other worlds: a humped shell carried high on four jointed legs, eyes that glow. Same handles as the yeti
+// (armL and armR are the front legs), so one gait drives both.
+export function buildCrawler(kind = 'olympus') {
+  const C = { olympus: [0x7a3b26, 0x40200f, 0xffb35a], moon: [0x74787f, 0x3a3d43, 0x7fe9ff], io: [0x9a8a2a, 0x4a4114, 0xb6ff5a], trench: [0xcfd8e2, 0x7f8b9a, 0x9fd0ff] }[kind] || [0x7a3b26, 0x40200f, 0xffb35a];
+  const M = { shell: L(C[0]), dark: L(C[1]), eye: L(C[2], C[2]), claw: L(0x15171a) };
+  const g = new T.Group(); g.rotation.order = 'YXZ';
+  const ball = (parent, r, mat, x, y, z, s) => put(parent, new T.SphereGeometry(r, 14, 10), mat, x, y, z, s ? { s } : {});
+  ball(g, 0.66, M.shell, 0, 1.5, -0.12, [1.0, 0.7, 1.55]);
+  ball(g, 0.5, M.dark, 0, 1.3, -0.1, [0.95, 0.6, 1.35]);
+  for (let i = 0; i < 5; i++) put(g, new T.ConeGeometry(0.15 - i * 0.012, 0.42, 5), M.dark, 0, 1.98 - Math.abs(i - 1.5) * 0.07, 0.5 - i * 0.33, { r: [-0.55, 0, 0] });          // a row of plates down the back
+  const head = pivot(g, 0, 1.42, 0.86);
+  ball(head, 0.34, M.dark, 0, 0, 0.06, [1.12, 0.8, 1.1]);
+  for (const sx of [-1, 1]) {
+    ball(head, 0.075, M.eye, sx * 0.16, 0.09, 0.36); ball(head, 0.045, M.eye, sx * 0.3, 0.02, 0.22);
+    put(head, new T.ConeGeometry(0.05, 0.38, 5), M.claw, sx * 0.13, -0.17, 0.4, { r: [Math.PI / 2 + 0.55, 0, sx * 0.25] });          // mandibles
+  }
+  if (kind === 'trench') { put(head, cap(0.015, 0.55, 5), M.dark, 0, 0.42, 0.3, { r: [0.7, 0, 0] }); ball(head, 0.07, M.eye, 0, 0.62, 0.52); }          // an angler's lure
+  const leg = (sx, z) => {
+    const hip = pivot(g, sx * 0.5, 1.35, z);
+    put(hip, cap(0.085, 0.52), M.dark, sx * 0.31, 0.15, 0, { r: [0, 0, -sx * 1.12] });
+    ball(hip, 0.11, M.shell, sx * 0.62, 0.3, 0);
+    put(hip, cap(0.065, 1.5), M.shell, sx * 0.71, -0.5, 0, { r: [0, 0, sx * 0.11] });
+    put(hip, new T.ConeGeometry(0.06, 0.22, 5), M.claw, sx * 0.8, -1.3, 0.04, { r: [Math.PI, 0, 0] });
+    return hip;
+  };
+  const armL = leg(-1, 0.5), armR = leg(1, 0.5), legL = leg(-1, -0.62), legR = leg(1, -0.62);
+  return { group: g, head, armL, armR, legL, legR };
+}
+
 export function buildHands(suit = false) {
   const scene = new T.Scene(), cam = new T.PerspectiveCamera(58, 1, 0.03, 8);
   const sun = new T.DirectionalLight(0xffffff, 1), hemi = new T.HemisphereLight(0x9fc4ff, 0x6a6258, 1); scene.add(sun, hemi);
